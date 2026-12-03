@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanRequest } from '../../../server/lib/poreq.mjs'
 import { buildRequestsExcel, sheetName } from './excel'
-import { amountSum, autoMonths, copyRequest, effPrice, emptyItem, flatten, mapNote, monthLabel, newRequest, parseKoDate, parseSheet, resolveMonth, sortRows, totals, type PoRequest } from './logic'
+import { amountSum, autoMonths, monthEntries, monthTotals, schedule, copyRequest, effPrice, emptyItem, flatten, mapNote, monthLabel, newRequest, parseKoDate, parseSheet, resolveMonth, sortRows, totals, type PoRequest } from './logic'
 
 describe('입고요청 월', () => {
   it('작성일 기준 2개월 뒤부터 세 달(해를 넘어가도)', () => {
@@ -134,5 +134,23 @@ describe('엑셀', () => {
     expect(sheetName('한문 X 3권', used)).toBe('한문 X 3권')
     expect(sheetName('한문 X 3권', used)).toBe('한문 X 3권(2)')
     expect(sheetName('a/b:c', used)).toBe('a b c')
+  })
+})
+
+describe('입고 대시보드', () => {
+  const base = parseSheet('시험필통', sheet())! as PoRequest
+  const a = { ...base, id: 'a' } // 1월: 1500+6000, 3월: 2000(77000-22222 는 1월·3월 분할입고)
+  const b = { ...base, id: 'b', title: '겹친달', months: ['2027-01', '2027-01', '2027-02'] as PoRequest['months'], items: [{ ...base.items[0], code: 'D', qty: [100, 50, 30] as [number, number, number] }] }
+  it('달별 입고예정 품목·수량·금액, 분할입고 일정', () => {
+    const jan = monthEntries([a, b], '2027-01')
+    expect(jan.map((r) => [r.item.code, r.qty])).toEqual([['77000-22222', 6000], ['77000-11111', 1500], ['D', 150]])
+    expect(jan[0].splits).toEqual([{ ym: '2027-01', qty: 6000 }, { ym: '2027-03', qty: 2000 }])
+    expect(jan[1].amt).toBeCloseTo(9594)
+    expect(monthTotals(jan)).toMatchObject({ items: 3, qty: 7650, split: 2 })
+    expect(monthEntries([a, b], '2027-03').map((r) => r.item.code)).toEqual(['77000-22222'])
+    expect(monthEntries([a, b], '2026-12')).toEqual([])
+  })
+  it('같은 달이 두 번 적히면 그 달 수량을 합친다', () => {
+    expect(schedule(b, b.items[0])).toEqual([{ ym: '2027-01', qty: 150 }, { ym: '2027-02', qty: 30 }])
   })
 })

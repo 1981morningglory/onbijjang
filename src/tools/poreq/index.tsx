@@ -1,6 +1,6 @@
 // 발주요청서(온비팀전용) — 담당자가 발주서를 입력하면 웹에서 열기·엑셀 다운로드. 발주 기록은 양식 1행 항목대로 정렬.
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Eye, FilePlus2, FileSpreadsheet, FileUp, History, Pencil, Plus, Printer, RotateCcw, Save, Search, Trash2, TriangleAlert, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, Copy, Eye, LayoutDashboard, FilePlus2, FileSpreadsheet, FileUp, History, Pencil, Plus, Printer, RotateCcw, Save, Search, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -33,6 +33,7 @@ import {
   type PoItem,
   type PoRequest,
 } from './logic'
+import { Dashboard } from './Dashboard'
 import { printElement, Sheet } from './Sheet'
 
 interface Me {
@@ -40,7 +41,7 @@ interface Me {
   name: string
   staff: boolean
 }
-type View = 'list' | 'edit'
+type View = 'dash' | 'list' | 'edit'
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 
@@ -48,7 +49,10 @@ export default function PoReqTool() {
   const [list, setList] = useState<PoRequest[] | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState<View>('list')
+  const [view, setView] = useState<View>('dash')
+  const [open, setOpen] = useState<PoRequest | null>(null)
+  const [monthsOf, setMonthsOf] = useState<PoRequest | null>(null)
+  const replace = (r: PoRequest) => setList((l) => (l ? l.map((x) => (x.id === r.id ? r : x)) : l))
   const [draft, setDraft] = useState<PoRequest | null>(null)
   const load = useCallback(() => {
     api<{ requests: PoRequest[]; me: Me }>('/poreq')
@@ -89,12 +93,15 @@ export default function PoReqTool() {
         value={view}
         onValue={(v) => (v === 'edit' && !draft ? startNew() : setView(v))}
         tabs={[
+          { value: 'dash', label: '입고 대시보드', icon: LayoutDashboard },
           { value: 'list', label: `발주 기록 ${list.length}건`, icon: History },
           { value: 'edit', label: draft?.id ? '발주서 고치는 중' : '새 발주서', icon: FilePlus2 },
         ]}
       />
-      {view === 'list' ? (
-        <ListView list={list} me={me} onNew={startNew} onEdit={edit} onAgain={again} onChanged={load} />
+      {view === 'dash' ? (
+        <Dashboard list={list} onOpen={setOpen} onMonths={setMonthsOf} />
+      ) : view === 'list' ? (
+        <ListView list={list} me={me} onNew={startNew} onEdit={edit} onAgain={again} onMonths={setMonthsOf} onChanged={load} />
       ) : (
         draft && (
           <Editor
@@ -113,12 +120,90 @@ export default function PoReqTool() {
           />
         )
       )}
+      {open && <SheetDialog r={open} onClose={() => setOpen(null)} onEdit={() => (setOpen(null), edit(open))} />}
+      {monthsOf && (
+        <MonthsDialog
+          r={monthsOf}
+          onClose={() => setMonthsOf(null)}
+          onSaved={(r) => {
+            replace(r)
+            setMonthsOf(null)
+          }}
+        />
+      )}
     </div>
   )
 }
 
+/** 입고요청 월만 바로 바꾸기(작성자가 일정이 바뀌면 고친다) */
+function MonthsDialog({ r, onClose, onSaved }: { r: PoRequest; onClose: () => void; onSaved: (r: PoRequest) => void }) {
+  const [months, setMonths] = useState<PoRequest['months']>([...r.months] as PoRequest['months'])
+  const [busy, setBusy] = useState(false)
+  const auto = autoMonths(r.writtenDate)
+  const qtyOf = (i: number) => r.items.reduce((s, it) => s + (it.qty[i] || 0), 0)
+  const save = async () => {
+    setBusy(true)
+    try {
+      const res = await api<{ request: PoRequest }>(`/poreq/${r.id}/months`, { method: 'PATCH', body: { months } })
+      toast.success('입고요청 월을 바꿨습니다.')
+      onSaved(res.request)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="md"
+      title={`입고요청 월 바꾸기 · ${r.title}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            취소
+          </Button>
+          <Button variant="primary" icon={Save} loading={busy} onClick={() => void save()}>
+            저장
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-ink-2">
+          작성일자 {r.writtenDate} · 작성자 {r.author}. 입고 일정이 바뀌면 달을 고쳐 주세요. 수량은 그대로 두고 달만 바뀝니다.
+        </p>
+        {months.map((m, i) => (
+          <label key={i} className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="w-20 font-semibold text-ink-2">{i + 1}번째 달</span>
+            <input
+              type="month"
+              aria-label={`입고요청 ${i + 1}번째 달`}
+              value={m}
+              onChange={(e) => e.target.value && setMonths(months.map((x, k) => (k === i ? e.target.value : x)) as PoRequest['months'])}
+              className={clsx(cellCls, 'w-44', m !== auto[i] && 'border-accent')}
+            />
+            <span className="num text-xs text-muted">수량 {fmt(qtyOf(i))}</span>
+          </label>
+        ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" icon={RotateCcw} onClick={() => setMonths(auto)}>
+            자동으로({auto.map(monthShort).join('·')})
+          </Button>
+          {new Set(months).size < 3 && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-warn">
+              <TriangleAlert className="size-3.5" aria-hidden /> 같은 달이 겹칩니다(그 달 수량은 합쳐서 셉니다)
+            </span>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 // ── 발주 기록(품목 한 줄씩, 양식 1행 항목대로 정렬) ─────────
-function ListView({ list, me, onNew, onEdit, onAgain, onChanged }: { list: PoRequest[]; me: Me; onNew: () => void; onEdit: (r: PoRequest) => void; onAgain: (r: PoRequest) => void; onChanged: () => void }) {
+function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { list: PoRequest[]; me: Me; onNew: () => void; onEdit: (r: PoRequest) => void; onAgain: (r: PoRequest) => void; onMonths: (r: PoRequest) => void; onChanged: () => void }) {
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<{ key: ListKey; dir: 1 | -1 }>({ key: 'writtenDate', dir: -1 })
   const [open, setOpen] = useState<PoRequest | null>(null)
@@ -250,6 +335,7 @@ function ListView({ list, me, onNew, onEdit, onAgain, onChanged }: { list: PoReq
                     <span className="flex justify-end">
                       <IconButton icon={Eye} label="웹에서 열기" size="sm" onClick={() => setOpen(req)} />
                       <IconButton icon={FileSpreadsheet} label="엑셀 다운로드" size="sm" disabled={busy === `x:${req.id}`} onClick={() => void excelOne(req)} />
+                      <IconButton icon={CalendarClock} label="입고요청 월 바꾸기" size="sm" onClick={() => onMonths(req)} />
                       <IconButton icon={Pencil} label="고치기" size="sm" onClick={() => onEdit(req)} />
                       <IconButton icon={Copy} label="이 발주서로 다시 발주(오늘 날짜)" size="sm" onClick={() => onAgain(req)} />
                       {canDelete(req) && <IconButton icon={Trash2} label="지우기" size="sm" onClick={() => remove(req)} />}

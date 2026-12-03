@@ -302,3 +302,40 @@ export function parseSheet(title: string, rows: Cell[][]): PoRequest | null {
 
 /** 출고가를 직접 적었는데 소비자가 × 출고율1 과 1원 이상 다른 품목(확인용, 소수점 반올림 차이는 빼고) */
 export const priceMismatch = (it: PoItem) => it.price != null && it.retail != null && it.rate1 != null && Math.abs(it.retail * it.rate1 - it.price) >= 1
+
+// ── 입고 대시보드: 월별 입고예정 ───────────────────────────
+export interface MonthEntry {
+  key: string
+  req: PoRequest
+  item: PoItem
+  index: number
+  /** 이 달 입고 수량·금액(천원) */
+  qty: number
+  amt: number
+  /** 이 품목의 입고 일정 전체(두 달 이상이면 분할입고) */
+  splits: Array<{ ym: string; qty: number }>
+}
+/** 한 품목의 입고 일정(같은 달이 두 번 적혔으면 합친다) */
+export function schedule(req: PoRequest, item: PoItem): Array<{ ym: string; qty: number }> {
+  const m = new Map<string, number>()
+  req.months.forEach((ym, i) => {
+    const q = item.qty[i] || 0
+    if (q && ym) m.set(ym, (m.get(ym) ?? 0) + q)
+  })
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, qty]) => ({ ym, qty }))
+}
+/** 그 달(YYYY-MM) 입고예정 품목 */
+export function monthEntries(list: PoRequest[], ym: string): MonthEntry[] {
+  const out: MonthEntry[] = []
+  for (const req of list)
+    req.items.forEach((item, index) => {
+      const splits = schedule(req, item)
+      const hit = splits.find((s) => s.ym === ym)
+      if (!hit) return
+      out.push({ key: `${req.id}:${index}`, req, item, index, qty: hit.qty, amt: amount(hit.qty, effPrice(item)), splits })
+    })
+  return out.sort((a, b) => b.qty - a.qty || a.item.code.localeCompare(b.item.code))
+}
+export const monthTotals = (rows: MonthEntry[]) => ({ items: rows.length, qty: rows.reduce((s, r) => s + r.qty, 0), amt: rows.reduce((s, r) => s + r.amt, 0), split: rows.filter((r) => r.splits.length > 1).length })
+/** '2026-12' → '2026년 12월' */
+export const monthTitle = (ym: string) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`

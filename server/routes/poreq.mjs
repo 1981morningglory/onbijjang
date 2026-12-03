@@ -5,7 +5,7 @@
 import crypto from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { cleanRequest } from '../lib/poreq.mjs'
+import { autoMonths, cleanRequest } from '../lib/poreq.mjs'
 
 export default async function poreqRoutes(app, ctx) {
   const { requireTool, isStaff, currentUser, DATA_DIR } = ctx
@@ -71,6 +71,26 @@ export default async function poreqRoutes(app, ctx) {
       return list[i]
     })
     if (!out) return res.status(404).json({ error: '없는 발주서입니다. 다른 사람이 지웠을 수 있습니다.' })
+    res.json({ request: out })
+  })
+
+  /** 입고요청 월만 바꾸기: { months: [YYYY-MM ×3] } */
+  app.patch('/api/poreq/:rid/months', requirePo, async (req, res) => {
+    const rid = req.params.rid
+    const raw = Array.isArray(req.body?.months) ? req.body.months : []
+    if (raw.length !== 3 || !raw.every((m) => typeof m === 'string' && /^20\d{2}-(0[1-9]|1[0-2])$/.test(m))) return res.status(400).json({ error: '입고요청 월 세 개를 확인해 주세요.' })
+    const out = await serial(async () => {
+      const r = list.find((x) => x.id === rid)
+      if (!r) return null
+      const auto = autoMonths(r.writtenDate)
+      r.months = raw
+      r.monthsManual = raw.some((m, i) => m !== auto[i])
+      r.updatedAt = new Date().toISOString()
+      r.updatedBy = who(req)
+      await save()
+      return r
+    })
+    if (!out) return res.status(404).json({ error: '없는 발주서입니다.' })
     res.json({ request: out })
   })
 
