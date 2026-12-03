@@ -104,8 +104,35 @@ export function newRequest(author: string, today = kstToday()): PoRequest {
   return { id: '', title: '', writtenDate: today, dept: DEFAULT_DEPT, author, designContact: DEFAULT_DESIGN, memo: '', months: autoMonths(today), monthsManual: false, items: [emptyItem()] }
 }
 /** 지난 발주서를 오늘 날짜로 다시 쓰기(수량은 비우고 입고요청월은 다시 계산) */
-export function copyRequest(r: PoRequest, author: string, today = kstToday()): PoRequest {
-  return { ...r, id: '', writtenDate: today, author: author || r.author, months: autoMonths(today), monthsManual: false, items: r.items.map((it) => ({ ...it, qty: [null, null, null] })), createdAt: undefined, updatedAt: undefined, createdBy: undefined, updatedBy: undefined }
+export interface CopyOptions {
+  /** 새 발주서 이름(비우면 원래 이름) */
+  title?: string
+  writtenDate?: string
+  /** 입고요청 월(없으면 새 작성일 기준 자동) */
+  months?: PoRequest['months']
+  /** 수량을 그대로 둔다(기본 비움) */
+  keepQty?: boolean
+  author?: string
+}
+/** 지난 발주서를 복사(수량을 둘지 고르고, 작성일·입고요청 월만 바꾸기) — 새로 저장할 초안 */
+export function copyRequest(r: PoRequest, author: string, today = kstToday(), opt: CopyOptions = {}): PoRequest {
+  const writtenDate = opt.writtenDate ?? today
+  const auto = autoMonths(writtenDate)
+  const months = opt.months ?? auto
+  return {
+    ...r,
+    id: '',
+    title: opt.title?.trim() || r.title,
+    writtenDate,
+    author: opt.author ?? (author || r.author),
+    months,
+    monthsManual: months.some((m, i) => m !== auto[i]),
+    items: r.items.map((it) => ({ ...it, qty: opt.keepQty ? ([...it.qty] as PoItem['qty']) : [null, null, null] })),
+    createdAt: undefined,
+    updatedAt: undefined,
+    createdBy: undefined,
+    updatedBy: undefined,
+  }
 }
 /** 품목이 비었는가(아무것도 안 적은 줄은 저장하지 않는다) */
 export const blankItem = (it: PoItem) => !it.code.trim() && !it.name.trim() && !it.qty.some((q) => q) && !it.memo.trim() && !it.note
@@ -175,11 +202,50 @@ export function sortRows(rows: ListRow[], key: ListKey, dir: 1 | -1): ListRow[] 
     return c * dir || b.req.writtenDate.localeCompare(a.req.writtenDate) || a.req.id.localeCompare(b.req.id) || a.index - b.index
   })
 }
+/** 찾기용으로 다듬기: 소문자, 띄어쓰기·하이픈·점·괄호 등을 뺀다(‘77000-22762’ = ‘7700022762’, ‘수정 테이프’ = ‘수정테이프’) */
+export const normSearch = (s: string) => s.toLowerCase().replace(/[\s\-_.·,/()[\]{}'"]+/g, '')
+/** 검색어 낱말이 모두 들어 있으면 맞음(코드 앞·뒤 숫자, 품명 일부만 쳐도 됨) */
+export function matchText(text: string, q: string): boolean {
+  const words = q.trim().split(/\s+/).map(normSearch).filter(Boolean)
+  if (!words.length) return true
+  const hay = normSearch(text)
+  return words.every((w) => hay.includes(w))
+}
+/** 한 품목 줄에서 찾을 글(발주서 이름·작성자·코드·품명·온라인 상품명·비고·바코드·작성일자) */
+export const itemSearchText = (req: PoRequest, it: PoItem) => [req.title, req.author, req.memo, req.writtenDate, it.code, it.name, it.online, it.note, it.memo, it.barcode, it.logiBarcode].join(' ')
 export function matchRow(r: ListRow, q: string): boolean {
-  const k = q.trim().toLowerCase()
-  if (!k) return true
-  const it = r.item
-  return [r.req.title, r.req.author, r.req.memo, it.code, it.name, it.online, it.note, it.memo, it.barcode, it.logiBarcode].join(' ').toLowerCase().includes(k)
+  return matchText(itemSearchText(r.req, r.item), q)
+}
+/** 글 안에서 검색어 낱말이 보이는 곳(띄어쓰기·하이픈을 건너뛰고 찾는다) — 강조 표시용 [시작, 끝) */
+export function findSpans(text: string, q: string): Array<[number, number]> {
+  const words = q.trim().split(/\s+/).map(normSearch).filter(Boolean)
+  if (!words.length || !text) return []
+  // 다듬은 글자 → 원래 글자 위치
+  const map: number[] = []
+  let norm = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = normSearch(text[i])
+    if (c) {
+      norm += c
+      for (let k = 0; k < c.length; k++) map.push(i)
+    }
+  }
+  const spans: Array<[number, number]> = []
+  for (const w of words) {
+    let from = 0
+    for (;;) {
+      const at = norm.indexOf(w, from)
+      if (at < 0) break
+      spans.push([map[at], map[at + w.length - 1] + 1])
+      from = at + w.length
+    }
+  }
+  return spans.sort((a, b) => a[0] - b[0]).reduce<Array<[number, number]>>((out, s) => {
+    const last = out.at(-1)
+    if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1])
+    else out.push([...s])
+    return out
+  }, [])
 }
 
 // ── 기존 양식 파일(.xls/.xlsx) 읽기 ───────────────────────

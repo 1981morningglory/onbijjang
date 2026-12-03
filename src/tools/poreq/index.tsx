@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, Copy, Eye, LayoutDashbo
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
-import { Badge, Button, Callout, Dialog, Dropzone, EmptyState, Field, IconButton, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
+import { Badge, Button, Callout, Checkbox, Dialog, Dropzone, EmptyState, Field, IconButton, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
 import { buildListExcel, buildRequestsExcel } from './excel'
 import {
   amount,
@@ -16,6 +16,7 @@ import {
   emptyItem,
   flatten,
   fmt,
+  kstToday,
   LIST_COLS,
   matchRow,
   monthLabel,
@@ -34,6 +35,7 @@ import {
   type PoRequest,
 } from './logic'
 import { Dashboard } from './Dashboard'
+import { Hi } from './Hi'
 import { printElement, Sheet } from './Sheet'
 
 interface Me {
@@ -73,11 +75,8 @@ export default function PoReqTool() {
     setDraft(structuredClone(r))
     setView('edit')
   }
-  const again = (r: PoRequest) => {
-    setDraft(copyRequest(structuredClone(r), me?.name ?? r.author))
-    setView('edit')
-    toast.info('지난 발주서를 오늘 날짜로 옮겼습니다. 수량을 넣고 저장하세요.')
-  }
+  const [copyOf, setCopyOf] = useState<PoRequest | null>(null)
+  const again = (r: PoRequest) => setCopyOf(r)
 
   if (error) return <Callout tone="warn" title="발주요청서를 열 수 없습니다">{error}</Callout>
   if (!list || !me)
@@ -99,7 +98,7 @@ export default function PoReqTool() {
         ]}
       />
       {view === 'dash' ? (
-        <Dashboard list={list} onOpen={setOpen} onMonths={setMonthsOf} />
+        <Dashboard list={list} onOpen={setOpen} onMonths={setMonthsOf} onCopy={again} />
       ) : view === 'list' ? (
         <ListView list={list} me={me} onNew={startNew} onEdit={edit} onAgain={again} onMonths={setMonthsOf} onChanged={load} />
       ) : (
@@ -121,6 +120,23 @@ export default function PoReqTool() {
         )
       )}
       {open && <SheetDialog r={open} onClose={() => setOpen(null)} onEdit={() => (setOpen(null), edit(open))} />}
+      {copyOf && (
+        <CopyDialog
+          r={copyOf}
+          me={me}
+          onClose={() => setCopyOf(null)}
+          onSaved={(r) => {
+            setList((l) => (l ? [...l, r] : l))
+            setCopyOf(null)
+            setView('list')
+          }}
+          onEdit={(d) => {
+            setCopyOf(null)
+            setDraft(d)
+            setView('edit')
+          }}
+        />
+      )}
       {monthsOf && (
         <MonthsDialog
           r={monthsOf}
@@ -132,6 +148,93 @@ export default function PoReqTool() {
         />
       )}
     </div>
+  )
+}
+
+/** 복사해서 새로 저장: 모든 내용은 같고 이름·작성일자·입고요청 월만 바꿔 목록에 하나 더 */
+function CopyDialog({ r, me, onClose, onSaved, onEdit }: { r: PoRequest; me: Me; onClose: () => void; onSaved: (r: PoRequest) => void; onEdit: (d: PoRequest) => void }) {
+  const [title, setTitle] = useState(r.title)
+  const [date, setDate] = useState(kstToday())
+  const [months, setMonths] = useState<PoRequest['months']>(autoMonths(kstToday()))
+  const [manual, setManual] = useState(false)
+  const [keepQty, setKeepQty] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const draft = () => copyRequest(structuredClone(r), me.name, kstToday(), { title, writtenDate: date, months, keepQty })
+  const onDate = (d: string) => {
+    setDate(d)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !manual) setMonths(autoMonths(d))
+  }
+  const save = async () => {
+    setBusy(true)
+    try {
+      const d = draft()
+      const res = await api<{ request: PoRequest }>('/poreq', { method: 'POST', body: { request: { ...d, items: d.items.filter((it) => !blankItem(it)) } } })
+      toast.success(`‘${res.request.title}’(${res.request.writtenDate})로 새로 저장했습니다.`)
+      onSaved(res.request)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="md"
+      title={`복사해서 새로 저장 · ${r.title}`}
+      footer={
+        <>
+          <Button variant="ghost" className="mr-auto" onClick={onClose}>
+            취소
+          </Button>
+          <Button icon={Pencil} onClick={() => onEdit(draft())}>
+            더 고쳐서 저장
+          </Button>
+          <Button variant="primary" icon={Save} loading={busy} disabled={!/^\d{4}-\d{2}-\d{2}$/.test(date)} onClick={() => void save()}>
+            새로 저장
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-ink-2">
+          품목·출고가·바코드·비고 등 <b>모든 내용을 그대로</b> 복사해 발주 기록에 하나 더 저장합니다. 원래 발주서({r.writtenDate})는 그대로 남습니다.
+        </p>
+        <Field label="새 발주서 이름" hint="같은 이름으로 둬도 됩니다(작성일자로 구분)">
+          {(id) => <TextInput id={id} value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} />}
+        </Field>
+        <Field label="작성일자">{(id) => <TextInput id={id} type="date" value={date} onChange={(e) => onDate(e.target.value)} />}</Field>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-ink">입고요청 월</span>
+          <div className="flex flex-wrap gap-2">
+            {months.map((m, i) => (
+              <input
+                key={i}
+                type="month"
+                aria-label={`새 발주서 입고요청 ${i + 1}번째 달`}
+                value={m}
+                onChange={(e) => {
+                  if (!e.target.value) return
+                  setMonths(months.map((x, k) => (k === i ? e.target.value : x)) as PoRequest['months'])
+                  setManual(true)
+                }}
+                className={clsx(cellCls, 'w-40')}
+              />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon={RotateCcw} onClick={() => (setMonths(autoMonths(date)), setManual(false))}>
+              작성일 기준 자동({autoMonths(date).map(monthShort).join('·')})
+            </Button>
+            <Button size="sm" onClick={() => (setMonths([...r.months] as PoRequest['months']), setManual(true))}>
+              원래 달 그대로({r.months.map(monthShort).join('·')})
+            </Button>
+          </div>
+        </div>
+        <Checkbox checked={keepQty} onChange={setKeepQty} label="수량도 그대로 복사(끄면 수량은 비우고 새로 넣기)" />
+      </div>
+    </Dialog>
   )
 }
 
@@ -242,7 +345,7 @@ function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { l
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-0 flex-1 basis-64">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-          <TextInput type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="발주서·코드·품명·바코드·비고 찾기" aria-label="발주 기록 찾기" className="pl-9!" />
+          <TextInput type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="코드 앞·뒤 숫자, 품명 일부(예: 수정테이프), 바코드, 발주서 이름으로 찾기" aria-label="발주 기록 찾기" className="pl-9!" />
         </label>
         <Button variant="primary" icon={Plus} onClick={onNew}>
           새 발주서
@@ -296,10 +399,12 @@ function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { l
                   <td className="num px-2 py-1.5 whitespace-nowrap text-ink-2">{req.writtenDate}</td>
                   <td className="max-w-40 truncate px-2 py-1.5 font-semibold text-ink" title={req.title}>
                     <button type="button" className="hover:underline" onClick={() => setOpen(req)}>
-                      {req.title}
+                      <Hi text={req.title} q={q} />
                     </button>
                   </td>
-                  <td className="num px-2 py-1.5 whitespace-nowrap">{item.code}</td>
+                  <td className="num px-2 py-1.5 whitespace-nowrap">
+                    <Hi text={item.code} q={q} />
+                  </td>
                   <td className="num px-2 py-1.5 text-right">{pct(item.rate1)}</td>
                   <td className="num px-2 py-1.5 text-right">{pct(item.rate2)}</td>
                   <td className={clsx('num px-2 py-1.5 text-right', priceMismatch(item) && 'text-warn')} title={priceMismatch(item) ? '소비자가 × 출고율1 과 다른 출고가입니다' : undefined}>
@@ -307,7 +412,7 @@ function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { l
                   </td>
                   <td className="num px-2 py-1.5 text-right">{fmt(item.retail)}</td>
                   <td className="max-w-64 truncate px-2 py-1.5" title={item.name}>
-                    {item.name}
+                    <Hi text={item.name} q={q} />
                   </td>
                   <td className="num px-2 py-1.5 text-right">{item.pack ?? ''}</td>
                   <td className="max-w-48 truncate px-2 py-1.5" title={item.online}>
@@ -328,7 +433,9 @@ function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { l
                     {item.note && <Badge tone="brand">{item.note}</Badge>}
                     {item.memo && <span className="ml-1 text-muted">{item.memo}</span>}
                   </td>
-                  <td className="num px-2 py-1.5 text-xs whitespace-nowrap">{item.barcode}</td>
+                  <td className="num px-2 py-1.5 text-xs whitespace-nowrap">
+                    <Hi text={item.barcode} q={q} />
+                  </td>
                   <td className="num px-2 py-1.5 text-xs whitespace-nowrap">{item.logiBarcode}</td>
                   <td className="px-2 py-1.5 text-xs whitespace-nowrap text-muted">{req.author}</td>
                   <td className="sticky right-0 bg-surface px-1 py-1">
@@ -337,7 +444,7 @@ function ListView({ list, me, onNew, onEdit, onAgain, onMonths, onChanged }: { l
                       <IconButton icon={FileSpreadsheet} label="엑셀 다운로드" size="sm" disabled={busy === `x:${req.id}`} onClick={() => void excelOne(req)} />
                       <IconButton icon={CalendarClock} label="입고요청 월 바꾸기" size="sm" onClick={() => onMonths(req)} />
                       <IconButton icon={Pencil} label="고치기" size="sm" onClick={() => onEdit(req)} />
-                      <IconButton icon={Copy} label="이 발주서로 다시 발주(오늘 날짜)" size="sm" onClick={() => onAgain(req)} />
+                      <IconButton icon={Copy} label="복사해서 새로 저장(입고 날짜만 바꾸기)" size="sm" onClick={() => onAgain(req)} />
                       {canDelete(req) && <IconButton icon={Trash2} label="지우기" size="sm" onClick={() => remove(req)} />}
                     </span>
                   </td>
@@ -475,6 +582,22 @@ function Editor({ initial, all, onCancel, onSaved }: { initial: PoRequest; all: 
     }
   }
   const auto = autoMonths(r.writtenDate)
+  const [saveAs, setSaveAs] = useState<string | null>(null)
+  const saveAsNew = async () => {
+    const body = { ...r, id: '', title: (saveAs ?? '').trim() || r.title, items: r.items.filter((it) => !blankItem(it)) }
+    if (!body.items.length) return toast.error('품목을 한 줄 이상 적어 주세요.')
+    setBusy(true)
+    try {
+      const res = await api<{ request: PoRequest }>('/poreq', { method: 'POST', body: { request: body } })
+      toast.success(`‘${res.request.title}’ 새 발주서로 저장했습니다. 원래 발주서는 그대로입니다.`)
+      setSaveAs(null)
+      onSaved(res.request)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -641,6 +764,11 @@ function Editor({ initial, all, onCancel, onSaved }: { initial: PoRequest; all: 
         <Button variant="primary" icon={Save} loading={busy} onClick={() => void save()}>
           저장
         </Button>
+        {r.id && (
+          <Button icon={Copy} disabled={busy} onClick={() => setSaveAs(initial.title === r.title ? `${r.title} (사본)` : r.title)}>
+            다른 이름으로 저장(새 발주서)
+          </Button>
+        )}
         <Button icon={Eye} onClick={() => setPreview(true)}>
           양식으로 미리 보기
         </Button>
@@ -648,6 +776,28 @@ function Editor({ initial, all, onCancel, onSaved }: { initial: PoRequest; all: 
           취소
         </Button>
       </div>
+      {saveAs !== null && (
+        <Dialog
+          open
+          onClose={() => setSaveAs(null)}
+          size="sm"
+          title="다른 이름으로 저장"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setSaveAs(null)}>
+                취소
+              </Button>
+              <Button variant="primary" icon={Save} loading={busy} onClick={() => void saveAsNew()}>
+                새 발주서로 저장
+              </Button>
+            </>
+          }
+        >
+          <Field label="새 발주서 이름" hint="지금 화면 내용(작성일자·입고요청 월·수량 포함)이 새 발주서로 저장되고, 원래 발주서는 바뀌지 않습니다.">
+            {(id) => <TextInput id={id} value={saveAs} maxLength={60} autoFocus onChange={(e) => setSaveAs(e.target.value)} />}
+          </Field>
+        </Dialog>
+      )}
       {preview && (
         <Dialog open onClose={() => setPreview(false)} size="full" title="양식으로 미리 보기(저장 전)">
           <div className="overflow-x-auto rounded-md border border-line">
@@ -766,3 +916,4 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
     </Dialog>
   )
 }
+
