@@ -24,7 +24,7 @@ export interface PoItem {
   /** 입고요청 월별 수량(세 달) */
   qty: [number | null, number | null, number | null]
   note: Note
-  /** 비고 아래에 덧붙이는 말(예: 내수 13012-89233 과 동일) */
+  /** 비고 아래에 덧붙이는 말(예: 내수 ○○○○○-○○○○○ 과 동일) */
   memo: string
   barcode: string
   logiBarcode: string
