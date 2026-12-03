@@ -32,7 +32,7 @@ describe('비고 드롭다운', () => {
     expect(mapNote('C/T,I/N 바코드 삭제 요망').note).toBe('I/N C/T 바코드 삭제')
     expect(mapNote('C/T,IN PP내 바코드 삭제 요망')).toEqual({ note: 'I/N C/T 바코드 삭제', memo: 'C/T,IN PP내 바코드 삭제 요망' })
     expect(mapNote('C/T 바코드없음')).toEqual({ note: '', memo: 'C/T 바코드없음' })
-    expect(mapNote('내수 13012-89233 과 동일')).toEqual({ note: '', memo: '내수 13012-89233 과 동일' })
+    expect(mapNote('내수 00000-00001 과 동일')).toEqual({ note: '', memo: '내수 00000-00001 과 동일' })
   })
 })
 
@@ -56,9 +56,9 @@ function sheet(): Array<Array<string | number | null>> {
     R({}),
     R({ 0: 'CODE-ARTNO', 1: '출고율\n1', 8: '입고요청 월 (수량 / 금액(천원))', 16: '비고' }),
     R({ 8: '1월', 10: '2월', 12: '3월' }),
-    R({ 0: '77000-11111', 1: 0.492, 3: 6396, 4: 13000, 5: '13000 시험 필통', 6: 100, 7: '좌동', 8: 1500, 9: 9594, 16: 'C/T 바코드 삭제', 17: 8801237887110 }),
-    R({ 16: '내수 13012-89233 과 동일' }),
-    R({ 0: '77000-22222', 1: 0.492, 3: 520, 4: 1000, 5: '1000 시험 노트', 6: 120, 7: '좌동', 8: 6000, 12: 2000, 16: 'C/T,I/N 바코드삭제', 17: 'R210668590001' }),
+    R({ 0: '77000-11111', 1: 0.492, 3: 6396, 4: 13000, 5: '13000 시험 필통', 6: 100, 7: '좌동', 8: 1500, 9: 9594, 16: 'C/T 바코드 삭제', 17: 8800000000017 }),
+    R({ 16: '내수 00000-00001 과 동일' }),
+    R({ 0: '77000-22222', 1: 0.492, 3: 520, 4: 1000, 5: '1000 시험 노트', 6: 120, 7: '좌동', 8: 6000, 12: 2000, 16: 'C/T,I/N 바코드삭제', 17: 'R000000000001' }),
     R({}),
     R({ 0: '총  계' }),
   ]
@@ -69,10 +69,10 @@ describe('양식 파일 읽기', () => {
     const r = parseSheet('시험필통', sheet())!
     expect(r).toMatchObject({ title: '시험필통', writtenDate: '2026-11-06', author: '홍길동 책임', dept: '온라인비즈니스팀', memo: '2027.04.30 까지 사용 예상 물량', months: ['2027-01', '2027-02', '2027-03'], monthsManual: false })
     expect(r.items).toHaveLength(2)
-    expect(r.items[0]).toMatchObject({ code: '77000-11111', price: null, retail: 13000, qty: [1500, null, null], note: 'C/T 바코드 삭제', memo: '내수 13012-89233 과 동일', barcode: '8801237887110' })
+    expect(r.items[0]).toMatchObject({ code: '77000-11111', price: null, retail: 13000, qty: [1500, null, null], note: 'C/T 바코드 삭제', memo: '내수 00000-00001 과 동일', barcode: '8800000000017' })
     expect(effPrice(r.items[0])).toBe(6396)
     // 출고가가 소비자가 × 출고율1 과 다르면 적힌 값을 그대로
-    expect(r.items[1]).toMatchObject({ price: 520, note: 'I/N C/T 바코드 삭제', barcode: 'R210668590001', qty: [6000, null, 2000] })
+    expect(r.items[1]).toMatchObject({ price: 520, note: 'I/N C/T 바코드 삭제', barcode: 'R000000000001', qty: [6000, null, 2000] })
   })
   it('발주서 모양이 아닌 탭은 뺀다', () => {
     expect(parseSheet('Sheet1', [[null]])).toBeNull()
@@ -123,7 +123,7 @@ describe('엑셀', () => {
     expect(ws.getCell('A6').value).toBe('▶ 작성일자 : 2026년  11월 06일')
     expect(ws.getCell('J17').value).toMatchObject({ formula: 'I17*D17/1000' })
     expect(ws.getCell('D17').value).toMatchObject({ formula: 'ROUND(E17*B17,0)', result: 6396 })
-    expect(ws.getCell('Q17').value).toBe('C/T 바코드 삭제\n내수 13012-89233 과 동일')
+    expect(ws.getCell('Q17').value).toBe('C/T 바코드 삭제\n내수 00000-00001 과 동일')
     expect(ws.getCell('I44').value).toMatchObject({ formula: 'SUM(I17:I43)', result: 7500 })
     expect(ws.getCell('P44').value).toMatchObject({ formula: 'SUM(P17:P43)' })
     expect(ws.getCell('X4').value).toBe('부서장')

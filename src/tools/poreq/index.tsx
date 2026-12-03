@@ -397,11 +397,11 @@ function Editor({ initial, all, onCancel, onSaved }: { initial: PoRequest; all: 
           {(id) => <TextInput id={id} value={r.title} maxLength={60} onChange={(e) => patch({ title: e.target.value })} placeholder="예: 빅지퍼봉제필통" />}
         </Field>
         <Field label="작성일자">{(id) => <TextInput id={id} type="date" value={r.writtenDate} onChange={(e) => onDate(e.target.value)} />}</Field>
-        <Field label="작성자">{(id) => <TextInput id={id} value={r.author} maxLength={60} onChange={(e) => patch({ author: e.target.value })} placeholder="예: 박상호 책임" />}</Field>
+        <Field label="작성자">{(id) => <TextInput id={id} value={r.author} maxLength={60} onChange={(e) => patch({ author: e.target.value })} placeholder="예: 홍길동 책임" />}</Field>
         <Field label="발신부서">{(id) => <TextInput id={id} value={r.dept} maxLength={60} onChange={(e) => patch({ dept: e.target.value })} />}</Field>
         <Field label="디자인 연구소">{(id) => <TextInput id={id} value={r.designContact} maxLength={60} onChange={(e) => patch({ designContact: e.target.value })} />}</Field>
         <Field label="메모(양식 머리말 아래 상자)" className="sm:col-span-2 lg:col-span-3">
-          {(id) => <Textarea id={id} value={r.memo} maxLength={1000} onChange={(e) => patch({ memo: e.target.value })} placeholder="예: 2025.04.30 까지 사용 예상 물량 ( 2023.10.01~2024.04.30 판매량 25,000 SET)" className="min-h-16!" />}
+          {(id) => <Textarea id={id} value={r.memo} maxLength={1000} onChange={(e) => patch({ memo: e.target.value })} placeholder="예: 2025.04.30 까지 사용 예상 물량 ( 판매량 근거 등)" className="min-h-16!" />}
         </Field>
       </section>
 

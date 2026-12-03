@@ -190,7 +190,7 @@ const n = (v: Cell | undefined): number | null => {
   const x = typeof v === 'number' ? v : Number(String(v).replace(/[,\s원]/g, ''))
   return Number.isFinite(x) ? x : null
 }
-/** 바코드 칸: 숫자로 읽혔어도 그대로 글자로(8801237885420) */
+/** 바코드 칸: 숫자로 읽혔어도 그대로 글자로(8800000000017) */
 const code = (v: Cell | undefined) => (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(v)) : s(v))
 
 /**
