@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, Copy, Eye, LayoutDashbo
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
-import { Badge, Button, Callout, Dialog, EmptyState, Field, IconButton, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
+import { Badge, Button, Callout, Dialog, Dropzone, EmptyState, Field, IconButton, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
 import { buildListExcel, buildRequestsExcel } from './excel'
 import {
   amount,
@@ -663,6 +663,7 @@ function Editor({ initial, all, onCancel, onSaved }: { initial: PoRequest; all: 
 function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [found, setFound] = useState<{ name: string; list: PoRequest[]; skipped: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
   const read = async (f: File) => {
     try {
       const XLSX = await import('xlsx')
@@ -676,6 +677,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         else skipped.push(name)
       }
       setFound({ name: f.name, list, skipped })
+      if (!list.length) toast.error('이 파일에서 발주요청서 모양의 탭을 찾지 못했습니다. 1행 머리글에 CODE-ARTNO 가 있는 양식인지 확인해 주세요.')
     } catch (e) {
       toast.error(`파일을 읽지 못했습니다: ${errText(e)}`)
     }
@@ -705,15 +707,26 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
           <Button variant="ghost" onClick={onClose}>
             닫기
           </Button>
-          <Button variant="primary" icon={FileUp} loading={busy} disabled={!found?.list.length} onClick={() => void save()}>
-            {found ? `${found.list.length}건 가져오기` : '가져오기'}
+          <Button variant="primary" icon={FileUp} loading={busy} disabled={!!found && !found.list.length} onClick={() => (found ? void save() : picker.current?.click())}>
+            {found ? `${found.list.length}건 가져오기` : '파일 고르기'}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
         <p className="text-sm text-ink-2">기존 발주요청서 엑셀(.xls·.xlsx)을 고르세요. 탭 하나가 발주서 한 건이 됩니다. 같은 발주서(이름·작성일자·첫 품목 코드가 같음)는 다시 넣지 않습니다.</p>
-        <input type="file" accept=".xls,.xlsx" aria-label="양식 파일" onChange={(e) => e.target.files?.[0] && void read(e.target.files[0])} className="text-sm" />
+        <Dropzone
+          compact={Boolean(found)}
+          accept=".xls,.xlsx"
+          multiple={false}
+          paste={false}
+          icon={FileUp}
+          title={found ? `다른 파일 고르기 (지금: ${found.name})` : '[파일 선택]을 눌러 발주요청서 엑셀을 고르거나, 이 칸에 파일을 끌어다 놓으세요'}
+          hint={found ? undefined : '.xls · .xlsx (예: 발주요청서.xls)'}
+          onFiles={(f) => f[0] && void read(f[0])}
+        />
+        {/* [가져오기]를 파일 없이 눌렀을 때 여는 파일 고르기 */}
+        <input ref={picker} type="file" accept=".xls,.xlsx" aria-label="양식 파일" className="hidden" onChange={(e) => e.target.files?.[0] && void read(e.target.files[0])} />
         {found && (
           <>
             <p className="text-sm">
