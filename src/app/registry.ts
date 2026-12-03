@@ -182,6 +182,13 @@ export const TOOLS: ToolDef[] = [
     component: lazy(() => import('@/tools/rocket')),
   },
   {
+    id: 'poreq', group: 'doc', title: '발주요청서(온비팀전용)',
+    summary: '발주요청서를 양식대로 입력해 웹에서 보고 엑셀로 받기. 입고요청 월 자동, 발주 기록은 항목별로 정렬',
+    keywords: ['발주', '발주서', '발주요청', '발주요청서', '입고요청', '디자인연구소', '생산기획', '출고율', '출고가', '바코드', '온비'],
+    icon: ClipboardCheck, art: 'poreq', local: false, wide: true, roles: ['member', 'staff', 'admin'],
+    component: lazy(() => import('@/tools/poreq')),
+  },
+  {
     id: 'quote', group: 'doc', title: '견적서·거래명세서',
     summary: '팀 코드로 들어가 견적서·거래명세서를 만들고, 팀 문서함에서 날짜·거래처·품목별로 찾아 PDF·엑셀로',
     keywords: ['견적', '견적서', '거래명세서', '명세표', '명세서', '인보이스', '직인', '사업자등록증', '통장사본', '엑셀', '팀', '문서함', '거래처'],
