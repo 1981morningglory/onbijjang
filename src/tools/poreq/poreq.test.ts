@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanRequest } from '../../../server/lib/poreq.mjs'
 import { buildRequestsExcel, sheetName } from './excel'
-import { amountSum, autoMonths, monthEntries, monthTotals, schedule, copyRequest, effPrice, emptyItem, flatten, mapNote, monthLabel, newRequest, parseKoDate, parseSheet, resolveMonth, sortRows, totals, type PoRequest } from './logic'
+import { findSpans, matchText, amountSum, autoMonths, monthEntries, monthTotals, schedule, copyRequest, effPrice, emptyItem, flatten, mapNote, monthLabel, newRequest, parseKoDate, parseSheet, resolveMonth, sortRows, totals, type PoRequest } from './logic'
 
 describe('입고요청 월', () => {
   it('작성일 기준 2개월 뒤부터 세 달(해를 넘어가도)', () => {
@@ -152,5 +152,36 @@ describe('입고 대시보드', () => {
   })
   it('같은 달이 두 번 적히면 그 달 수량을 합친다', () => {
     expect(schedule(b, b.items[0])).toEqual([{ ym: '2027-01', qty: 150 }, { ym: '2027-02', qty: 30 }])
+  })
+})
+
+describe('품목 찾기', () => {
+  it('코드 앞·뒤 숫자, 하이픈 없이, 품명 일부, 띄어쓰기 무시, 여러 낱말은 모두', () => {
+    const t = '77000-22762 모닝 수정 테이프 5mm 8800000000017'
+    expect(matchText(t, '77000')).toBe(true)
+    expect(matchText(t, '22762')).toBe(true)
+    expect(matchText(t, '7700022762')).toBe(true)
+    expect(matchText(t, '000-227')).toBe(true)
+    expect(matchText(t, '수정테이프')).toBe(true)
+    expect(matchText(t, '수정 5MM')).toBe(true)
+    expect(matchText(t, '수정 연필')).toBe(false)
+    expect(matchText(t, '0017')).toBe(true)
+    expect(matchText(t, '')).toBe(true)
+  })
+  it('강조할 곳은 원래 글자 위치로', () => {
+    expect(findSpans('모닝 수정 테이프', '수정테이프')).toEqual([[3, 9]])
+    expect(findSpans('77000-22762', '0022')).toEqual([[3, 8]])
+  })
+})
+
+describe('복사해서 새로 저장', () => {
+  const r = { ...parseSheet('시험필통', sheet())!, id: 'a' } as PoRequest
+  it('모든 내용·수량은 그대로, 이름·작성일자·입고요청 월만 바꾼다', () => {
+    const c = copyRequest(r, '김담당', '2026-12-03', { title: '시험필통 2차', writtenDate: '2027-01-10', keepQty: true })
+    expect(c).toMatchObject({ id: '', title: '시험필통 2차', writtenDate: '2027-01-10', months: ['2027-03', '2027-04', '2027-05'], monthsManual: false })
+    expect(c.items).toEqual(r.items)
+    expect(c.items[0]).not.toBe(r.items[0])
+    const same = copyRequest(r, '김담당', '2026-12-03', { months: r.months, keepQty: true })
+    expect(same).toMatchObject({ title: '시험필통', writtenDate: '2026-12-03', months: r.months, monthsManual: true })
   })
 })

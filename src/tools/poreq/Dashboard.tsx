@@ -1,20 +1,22 @@
 // 발주요청서 — 입고 대시보드: 오늘 기준 당월·다음 달·그다음 달 입고예정 품목(분할입고 일정 함께)
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, ChevronLeft, ChevronRight, Eye, FileSpreadsheet, PackageCheck, Split } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, ChevronLeft, ChevronRight, Copy, Eye, Search, FileSpreadsheet, PackageCheck, Split } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { downloadBlob } from '@/lib/files'
-import { Badge, Button, EmptyState, IconButton, toast } from '@/ui'
-import { addMonths, fmt, kstToday, monthEntries, monthLabel, monthTitle, monthTotals, type MonthEntry, type PoRequest } from './logic'
+import { Badge, Button, EmptyState, IconButton, TextInput, toast } from '@/ui'
+import { Hi } from './Hi'
+import { addMonths, fmt, itemSearchText, kstToday, matchText, monthEntries, monthLabel, monthTitle, monthTotals, type MonthEntry, type PoRequest } from './logic'
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 type SortKey = 'code' | 'name' | 'qty' | 'amt' | 'barcode' | 'title'
 
-export function Dashboard({ list, onOpen, onMonths }: { list: PoRequest[]; onOpen: (r: PoRequest) => void; onMonths: (r: PoRequest) => void }) {
+export function Dashboard({ list, onOpen, onMonths, onCopy }: { list: PoRequest[]; onOpen: (r: PoRequest) => void; onMonths: (r: PoRequest) => void; onCopy: (r: PoRequest) => void }) {
+  const [q, setQ] = useState('')
   const today = kstToday()
   const thisMonth = today.slice(0, 7)
   const [base, setBase] = useState(thisMonth)
   const months = [base, addMonths(base, 1), addMonths(base, 2)]
-  const data = useMemo(() => months.map((ym) => ({ ym, rows: monthEntries(list, ym) })), [list, base]) // eslint-disable-line react-hooks/exhaustive-deps
+  const data = useMemo(() => months.map((ym) => ({ ym, rows: monthEntries(list, ym).filter((r) => matchText(itemSearchText(r.req, r.item), q)) })), [list, base, q]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex flex-col gap-5">
@@ -25,6 +27,10 @@ export function Dashboard({ list, onOpen, onMonths }: { list: PoRequest[]; onOpe
             오늘 <b className="text-ink-2">{today}</b> 기준. 발주서의 입고요청 월별 수량으로 모았습니다. 금액은 천원 단위이고, 두 달 이상에 걸친 품목은 <b className="text-ink-2">분할입고</b>로 표시합니다.
           </p>
         </div>
+        <label className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
+          <TextInput type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="품목 찾기: 코드 숫자·품명 일부" aria-label="입고예정 품목 찾기" className="pl-9!" />
+        </label>
         <IconButton icon={ChevronLeft} label="한 달 앞으로" variant="secondary" onClick={() => setBase((b) => addMonths(b, -1))} />
         <Button size="sm" disabled={base === thisMonth} onClick={() => setBase(thisMonth)}>
           이번 달로
@@ -58,13 +64,13 @@ export function Dashboard({ list, onOpen, onMonths }: { list: PoRequest[]; onOpe
       </div>
 
       {data.map(({ ym, rows }) => (
-        <MonthSection key={ym} ym={ym} rows={rows} current={ym === thisMonth} onOpen={onOpen} onMonths={onMonths} />
+        <MonthSection key={ym} ym={ym} rows={rows} q={q} current={ym === thisMonth} onOpen={onOpen} onMonths={onMonths} onCopy={onCopy} />
       ))}
     </div>
   )
 }
 
-function MonthSection({ ym, rows, current, onOpen, onMonths }: { ym: string; rows: MonthEntry[]; current: boolean; onOpen: (r: PoRequest) => void; onMonths: (r: PoRequest) => void }) {
+function MonthSection({ ym, rows, q, current, onOpen, onMonths, onCopy }: { ym: string; rows: MonthEntry[]; q: string; current: boolean; onOpen: (r: PoRequest) => void; onMonths: (r: PoRequest) => void; onCopy: (r: PoRequest) => void }) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'qty', dir: -1 })
   const [busy, setBusy] = useState(false)
   const t = monthTotals(rows)
@@ -118,7 +124,7 @@ function MonthSection({ ym, rows, current, onOpen, onMonths }: { ym: string; row
         </Button>
       </div>
       {!rows.length ? (
-        <EmptyState icon={PackageCheck} title="이 달 입고예정 품목이 없습니다" className="py-8" />
+        <EmptyState icon={PackageCheck} title={q.trim() ? '이 달에는 찾는 품목이 없습니다' : '이 달 입고예정 품목이 없습니다'} className="py-8" />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1080px] text-sm">
@@ -140,15 +146,19 @@ function MonthSection({ ym, rows, current, onOpen, onMonths }: { ym: string; row
                 const split = r.splits.length > 1
                 return (
                   <tr key={r.key} className="border-b border-line/60 align-top last:border-0 hover:bg-paper/60">
-                    <td className="num px-2 py-2 whitespace-nowrap">{r.item.code}</td>
+                    <td className="num px-2 py-2 whitespace-nowrap">
+                      <Hi text={r.item.code} q={q} />
+                    </td>
                     <td className="px-2 py-2">
-                      <span className="font-semibold text-ink">{r.item.name}</span>
+                      <span className="font-semibold text-ink">
+                        <Hi text={r.item.name} q={q} />
+                      </span>
                       {r.item.online && r.item.online !== '좌동' && <span className="block text-xs text-muted">{r.item.online}</span>}
                     </td>
                     <td className="num px-2 py-2 text-right font-bold text-ink">{fmt(r.qty)}</td>
                     <td className="num px-2 py-2 text-right">{fmt(r.amt)}</td>
                     <td className="num px-2 py-2 text-xs whitespace-nowrap">
-                      {r.item.barcode}
+                      <Hi text={r.item.barcode} q={q} />
                       {r.item.logiBarcode && <span className="block text-muted">물류 {r.item.logiBarcode}</span>}
                     </td>
                     <td className="px-2 py-2">
@@ -180,6 +190,7 @@ function MonthSection({ ym, rows, current, onOpen, onMonths }: { ym: string; row
                     <td className="px-1 py-1">
                       <span className="flex justify-end">
                         <IconButton icon={CalendarClock} label="입고요청 월 바꾸기" size="sm" onClick={() => onMonths(r.req)} />
+                        <IconButton icon={Copy} label="복사해서 새로 저장(입고 날짜만 바꾸기)" size="sm" onClick={() => onCopy(r.req)} />
                         <IconButton icon={Eye} label="웹에서 열기" size="sm" onClick={() => onOpen(r.req)} />
                       </span>
                     </td>
