@@ -2,7 +2,7 @@
 // 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
 // 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { BookOpenCheck, CalendarDays, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
+import { CalendarDays, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -188,7 +188,7 @@ export default function CodeRegTool() {
             setEditing(null)
             setView('list')
             setOpen(r)
-            if (isNew) toast.success('등록요청을 보냈습니다. 발행 담당자가 승인하면 품번이 나옵니다.')
+            if (isNew) toast.success(me.issuer ? '등록요청을 보냈습니다. 열린 창의 [승인(번호 발행)]을 누르면 바로 품번이 나옵니다.' : '등록요청을 보냈습니다. 발행 담당자가 승인하면 품번이 나옵니다.')
             else toast.success('의뢰서를 고쳤습니다.')
             load()
           }}
@@ -248,12 +248,13 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
     if (await copyText(text)) setCopied({ list, approved })
     else toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
   }
-  const approve = async () => {
-    if (!selReq.length) return
-    if (!confirm(`등록요청 ${selReq.length}건을 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`)) return
+  const approve = async (list: CodeRequest[] = selReq) => {
+    if (!list.length) return
+    const what = list.length === 1 ? `‘${list[0].name}’` : `등록요청 ${list.length}건`
+    if (!confirm(`${what}을(를) 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`)) return
     setBusy(true)
     try {
-      const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: selReq.map((r) => r.id), state: 'done' } })
+      const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: list.map((r) => r.id), state: 'done' } })
       onMerge(out.requests)
       setPicked(new Set())
       toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}`)
@@ -267,14 +268,19 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
 
   return (
     <div className="flex flex-col gap-3">
-      {!issuer && (
+      {!issuer && data.me.issuerAccount && (
+        <Callout tone="warn" title="발행 담당자 계정입니다">
+          승인(번호 발행)·수정·ERP 복사를 하려면 오른쪽 위 <b>[발행 담당자 입장]</b>을 누르고 전용 비밀번호를 넣어 주세요. 자기가 올린 의뢰서도 입장한 뒤 바로 승인할 수 있습니다.
+        </Callout>
+      )}
+      {!issuer && !data.me.issuerAccount && (
         <Callout tone="info">
           등록요청을 보낸 뒤에는 직접 고칠 수 없습니다. 고칠 곳이 있으면 <b>코드발행 담당자에게 연락</b>해 주세요. 담당자가 승인하면 품번 뒤 5자리가 나오고 ‘등록완료’로 바뀝니다.
         </Callout>
       )}
       {issuer && !data.settings.upcoming && (
         <Callout tone="warn" title="아직 승인(번호 발행)을 할 수 없습니다">
-          [발행 설정] 탭에서 다음 일련번호를 정해 주세요. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 그다음 번호를 알려 드립니다.
+          [발행 설정] 탭에서 다음 일련번호(ERP에 마지막으로 쓴 번호 + 1)를 정해 주세요.
         </Callout>
       )}
       <div className="flex flex-wrap items-end gap-2">
@@ -318,9 +324,10 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
       </div>
       {issuer && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" icon={Stamp} loading={busy} onClick={approve} disabled={!selReq.length}>
+          <Button variant="primary" icon={Stamp} loading={busy} onClick={() => approve()} disabled={!selReq.length}>
             승인(번호 발행){selReq.length ? ` ${selReq.length}건` : ''}
           </Button>
+          {!selReq.length && count('requested') > 0 && <span className="text-xs font-semibold text-brand">← 표 왼쪽 칸에 체크하거나, 줄 끝의 [승인]을 누르세요</span>}
           <Button
             variant="ghost"
             icon={ListChecks}
@@ -380,6 +387,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                     {h}
                   </th>
                 ))}
+                {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">승인</th>}
               </tr>
             </thead>
             <tbody>
@@ -409,6 +417,15 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                   <td className="px-2 py-1.5 whitespace-nowrap">{r.createdBy?.name}</td>
                   <td className="num px-2 py-1.5 whitespace-nowrap">{day(r.createdAt)}</td>
                   <td className="num px-2 py-1.5 whitespace-nowrap text-muted">{r.docNo}</td>
+                  {issuer && (
+                    <td className="px-2 py-1">
+                      {r.state === 'requested' && (
+                        <Button size="sm" icon={Stamp} disabled={busy} onClick={() => approve([r])}>
+                          승인
+                        </Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -865,7 +882,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
       </Callout>
 
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-        <Field label={<Req>품번 앞 5자리(제품 종류)</Req>} error={bad('prefix') && '숫자 5자리로 적어 주세요'} hint={cls ? `품목분류: ${cls.names.join(' › ')}` : f.prefix.length === 5 ? 'ERP에서 배운 품목분류가 없습니다(ERP에서 직접 고르면 됩니다)' : undefined}>
+        <Field label={<Req>품번 앞 5자리(제품 종류)</Req>} error={bad('prefix') && '숫자 5자리로 적어 주세요'} hint={cls ? `품목분류: ${cls.names.join(' › ')}` : undefined}>
           {(id) => <TextInput id={id} inputMode="numeric" maxLength={5} value={f.prefix} onChange={(e) => set('prefix', e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="예: 12001" className="num text-lg" aria-invalid={!!bad('prefix')} />}
         </Field>
         <span className="hidden pb-2 text-2xl text-faint sm:block">-</span>
@@ -1008,9 +1025,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
       .map(([n, id]) => `${n} ${id}`)
       .join('\n'),
   )
-  const [erp, setErp] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
-  const [learned, setLearned] = useState<string | null>(null)
   const maxUsed = s.maxUsed ?? 0
   const maxIssued = s.maxIssued ?? 0
   const suggest = Math.max(maxUsed, maxIssued) + 1
@@ -1020,27 +1035,6 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
       const d = await api<Data>('/codereg/settings', { method: 'PUT', body })
       onData(d)
       toast.success('저장했습니다.')
-    } catch (e) {
-      toast.error(errText(e))
-    } finally {
-      setBusy(null)
-    }
-  }
-  const learn = async () => {
-    setBusy('learn')
-    try {
-      const d = await api<Data & { learned: { rows: number; serials: number; classes: number; people: number; maxSerial: number; bumped: boolean } }>('/codereg/learn', { method: 'POST', body: { text: erp } })
-      onData(d)
-      const l = d.learned
-      setLearned(`품목 ${l.rows}줄을 읽었습니다. 일련번호 ${l.serials}개(가장 큰 번호 ${String(l.maxSerial).padStart(5, '0')}) · 품목분류 ${l.classes}종 · 담당자 ${l.people}명을 배웠습니다.${l.bumped ? ` 다음 일련번호를 ${String(d.settings.nextSerial).padStart(5, '0')}(으)로 올렸습니다.` : ''}`)
-      setErp('')
-      setNext(d.settings.nextSerial ?? null)
-      setPeopleText(
-        Object.entries(d.settings.people ?? {})
-          .sort(([a], [b]) => a.localeCompare(b, 'ko'))
-          .map(([n, id]) => `${n} ${id}`)
-          .join('\n'),
-      )
     } catch (e) {
       toast.error(errText(e))
     } finally {
@@ -1057,25 +1051,6 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
   }
   return (
     <div className="flex flex-col gap-5">
-      <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
-          <BookOpenCheck className="size-4 text-brand" aria-hidden /> ERP 자료로 배우기
-        </h3>
-        <p className="text-sm text-muted">
-          ERP 코드등록 화면에서 기존 품목 행을 골라 복사(Ctrl+C)한 글을 그대로 붙여 넣으세요. 이미 쓴 일련번호(겹치지 않게 건너뜀), 품번 앞자리별 품목분류, 담당자 사번을 배웁니다. 많을수록 정확합니다. 배운 자료는 이 서버에만 저장됩니다.
-        </p>
-        <Textarea value={erp} onChange={(e) => setErp(e.target.value)} placeholder="여기에 ERP에서 복사한 글을 붙여 넣기(Ctrl+V)" className="num min-h-28 text-xs" aria-label="ERP 복사본" />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" icon={BookOpenCheck} loading={busy === 'learn'} disabled={!erp.trim()} onClick={learn}>
-            배우기
-          </Button>
-          <span className="text-xs text-muted">
-            지금까지: 쓴 번호 {(s.usedCount ?? 0).toLocaleString()}개(가장 큰 번호 {maxUsed ? String(maxUsed).padStart(5, '0') : '없음'}) · 품목분류 {Object.keys(s.classes).length}종 · 담당자 {Object.keys(s.people ?? {}).length}명
-          </span>
-        </div>
-        {learned && <Callout tone="success">{learned}</Callout>}
-      </section>
-
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
         <Field label="다음 일련번호(뒤 5자리)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
           {(id) => (
@@ -1100,7 +1075,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
       </section>
 
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
-        <Field label="담당자 이름과 사번" hint="한 줄에 ‘이름 사번’. ERP 붙여넣기 때 담당자 코드 칸에 사번을 넣습니다. ERP 자료로 배우면 자동으로 채워집니다.">
+        <Field label="담당자 이름과 사번" hint="한 줄에 ‘이름 사번’. ERP 붙여넣기 때 담당자 코드 칸에 사번을 넣습니다.">
           {(id) => <Textarea id={id} value={peopleText} onChange={(e) => setPeopleText(e.target.value)} className="num min-h-32 text-sm" placeholder={'홍길동 10000001\n김담당 10000002'} />}
         </Field>
         <div>
@@ -1110,25 +1085,6 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
         </div>
       </section>
 
-      {Object.keys(s.classes).length > 0 && (
-        <details className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">
-          <summary className="cursor-pointer font-semibold text-ink-2">배운 품목분류 {Object.keys(s.classes).length}종</summary>
-          <div className="mt-2 max-h-80 overflow-auto">
-            <table className="w-full text-xs">
-              <tbody>
-                {Object.entries(s.classes)
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([p, c]) => (
-                    <tr key={p} className="border-t border-line/70">
-                      <td className="num px-2 py-1 font-semibold">{p}</td>
-                      <td className="px-2 py-1">{c.names.join(' › ')}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
     </div>
   )
 }

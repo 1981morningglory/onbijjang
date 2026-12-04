@@ -1,5 +1,5 @@
 // 코드등록 — 제품코드등록의뢰 저장 전 정리와 ERP 자료 읽기(화면 src/tools/codereg/logic.ts 와 같은 모양).
-// 드롭다운 값은 ERP 코드로 저장한다. 회사 자료(담당자 사번·품목분류 코드)는 저장소에 두지 않고, 관리자가 ERP 복사본을 붙여 넣어 데이터 폴더에 배운다.
+// 드롭다운 값은 ERP 코드로 저장한다. 회사 자료(담당자 사번 등)는 저장소에 두지 않고, 발행 담당자가 [발행 설정]에 적어 데이터 폴더에만 저장한다.
 
 export const OPTIONS = {
   asset: [['상품', '1'], ['제품', '2'], ['서비스', '3'], ['이월제품', 'A'], ['기타매출', 'C']],
@@ -77,39 +77,4 @@ export function cleanRequest(r) {
   if (miss.length) return { error: `필수 항목을 채워 주세요: ${miss.join(', ')}` }
   if (out.outRate1 > 100 || out.realRate2 > 100) return { error: '출고율은 100 이하로 적어 주세요.' }
   return { request: out }
-}
-
-// ── ERP 복사본 읽기 ─────────────────────────────────────
-// ERP 그리드에서 복사한 글(탭으로 나뉜 136칸, 맨 앞은 행 번호 자리). 머리글 줄이 있어도 없어도 읽는다.
-const COMBO = /^(.*?) {50}(\S*)$/
-const label = (v) => {
-  const m = COMBO.exec(v ?? '')
-  return (m ? m[1] : v ?? '').trim()
-}
-/** 붙여 넣은 ERP 자료에서 품번(일련번호)·품목분류·담당자 사번을 뽑는다 */
-export function parseErpText(text) {
-  const lines = String(text ?? '').split(/\r?\n/).filter((l) => l.includes('\t'))
-  const serials = new Set()
-  const classes = {}
-  const people = {}
-  let rows = 0
-  for (const line of lines) {
-    let c = line.split('\t')
-    if (c.includes('품번') && c.includes('품명')) continue // 머리글
-    // 맨 앞 행 번호 자리가 빠진 복사본(選 칸부터)은 한 칸 당겨 맞춘다
-    if (c.length === 135) c = ['', ...c]
-    if (c.length < 136) continue
-    const m = /^(\d{5})-(\d{5})$/.exec((c[4] ?? '').trim())
-    if (!m) continue
-    rows++
-    serials.add(Number(m[2]))
-    const codes = [c[54], c[55], c[56]].map((v) => (v ?? '').trim())
-    if (codes.every((v) => /^\d{6,10}$/.test(v))) classes[m[1]] = { codes, names: [c[133], c[134], c[135]].map(label) }
-    for (const [n, i] of [[122, 123], [124, 125], [126, 127]]) {
-      const name = label(c[n])
-      const id = (c[i] ?? '').trim()
-      if (name && /^\d{4,12}$/.test(id)) people[name] = id
-    }
-  }
-  return { rows, serials: [...serials].sort((a, b) => a - b), classes, people }
 }

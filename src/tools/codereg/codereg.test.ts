@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanRequest, parseErpText } from '../../../server/lib/codereg.mjs'
+import { cleanRequest } from '../../../server/lib/codereg.mjs'
 import { blankRequest, calcOutPrice, ean13, ERP_COLS, erpRow, erpText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
 
 // 시험용 가짜 값(실제 회사 자료 아님)
@@ -91,21 +91,6 @@ describe('ERP 붙여넣기 글', () => {
   it('바코드 검사 숫자', () => {
     expect(ean13('400638133393')).toBe('4006381333931')
     expect(ean13('12')).toBe('')
-  })
-})
-
-describe('ERP 자료 배우기', () => {
-  it('앱이 만든 글을 다시 읽으면 번호·분류·사번이 나온다(머리글·행 번호 자리 없어도)', () => {
-    const { text } = erpText([req(), req({ serial: '00050' })], settings)
-    const head = ERP_COLS.join('\t')
-    const got = parseErpText(`${head}\r\n${text}`)
-    expect(got.rows).toBe(2)
-    expect(got.serials).toEqual([42, 50])
-    expect(got.classes['12345']).toEqual(settings.classes['12345'])
-    expect(got.people).toEqual({ 홍길동: '10000001' })
-    const noLead = text.split('\r\n').map((l) => l.replace(/^\t/, '')).join('\r\n')
-    expect(parseErpText(noLead).serials).toEqual([42, 50])
-    expect(parseErpText('아무 글').rows).toBe(0)
   })
 })
 

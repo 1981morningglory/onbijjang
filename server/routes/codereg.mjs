@@ -10,7 +10,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { cleanRequest, parseErpText } from '../lib/codereg.mjs'
+import { cleanRequest } from '../lib/codereg.mjs'
 
 const MAX_SERIAL = 99999
 /** 회사 바코드 앞 7자리 기본값(설정에서 바꿀 수 있음) */
@@ -329,26 +329,5 @@ export default async function coderegRoutes(app, ctx) {
     })
     if (fail) return res.status(400).json({ error: fail })
     res.json(view(req))
-  })
-
-  // ERP 그리드에서 복사한 글을 붙여 넣으면 쓴 번호·품목분류·담당자 사번을 배운다
-  app.post('/api/codereg/learn', requireCode, requireIssuer, async (req, res) => {
-    const text = String(req.body?.text ?? '')
-    if (text.length > 20_000_000) return res.status(400).json({ error: '붙여 넣은 글이 너무 큽니다. 나눠서 넣어 주세요.' })
-    const got = parseErpText(text)
-    if (!got.rows) return res.status(400).json({ error: 'ERP 품목 줄을 찾지 못했습니다. ERP 코드등록 화면에서 행을 골라 복사(Ctrl+C)한 글을 그대로 붙여 넣어 주세요.' })
-    let bumped = false
-    await serial(async () => {
-      settings.used = [...new Set([...settings.used, ...got.serials])].sort((a, b) => a - b).slice(-200000)
-      settings.classes = { ...settings.classes, ...got.classes }
-      settings.people = { ...settings.people, ...got.people }
-      const top = maxOf(got.serials)
-      if (settings.nextSerial && settings.nextSerial <= top && top < MAX_SERIAL) {
-        settings.nextSerial = top + 1
-        bumped = true
-      }
-      await write(SFILE, settings)
-    })
-    res.json({ ...view(req), learned: { rows: got.rows, serials: got.serials.length, classes: Object.keys(got.classes).length, people: Object.keys(got.people).length, maxSerial: maxOf(got.serials), bumped } })
   })
 }
