@@ -4,4 +4,3 @@ export type OptionKey = 'asset' | 'status' | 'grade' | 'purchase' | 'issue' | 'v
 export const OPTIONS: Record<OptionKey, [string, string][]>
 export const NO_GRADE: '-'
 export function cleanRequest(r: unknown): { error?: string; request?: CodeRequestInput }
-export function parseErpText(text: string): { rows: number; serials: number[]; classes: Record<string, { codes: string[]; names: string[] }>; people: Record<string, string> }
