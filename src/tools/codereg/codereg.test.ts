@@ -27,7 +27,7 @@ const req = (over: Partial<CodeRequest> = {}): CodeRequest => ({
   id: 'a'.repeat(16),
   docNo: '제품등록의뢰-261204-001',
   serial: '00042',
-  state: 'issued',
+  state: 'done',
   createdAt: '',
   updatedAt: '',
   createdBy: { id: 'u1', name: '홍길동' },
@@ -84,6 +84,9 @@ describe('ERP 붙여넣기 글', () => {
     const { text, warnings } = erpText([req(), req({ prefix: '99999', serial: '00043' })], settings)
     expect(text.split('\r\n').length).toBe(3)
     expect(warnings.some((w) => w.includes('99999') && w.includes('품목분류'))).toBe(true)
+    // 승인 전(번호 없음)은 빼고, 담당자 사번을 모르는 의뢰자 화면에서도 깨지지 않는다
+    expect(erpText([req({ serial: '', state: 'requested' })], settings).text).toBe('\r\n')
+    expect(erpRow(req(), { classes: {} }).warnings.length).toBe(4)
   })
   it('바코드 검사 숫자', () => {
     expect(ean13('400638133393')).toBe('4006381333931')

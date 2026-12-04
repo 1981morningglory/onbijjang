@@ -1,7 +1,8 @@
-// 코드등록 — 제품코드등록의뢰. 담당자가 품번 앞 5자리와 필수 항목을 채워 의뢰하면, 서버가 뒤 5자리(아트번호)를 겹치지 않게 발행한다.
-// 발행된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
+// 코드등록 — 제품코드등록의뢰. 의뢰자는 품번 앞 5자리와 필수 항목을 채워 ‘등록요청’만 하고(요청 뒤에는 고칠 수 없음),
+// 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
+// 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { BookOpenCheck, CheckCheck, ClipboardCopy, Copy, Download, FilePlus2, List, Pencil, RotateCcw, Save, Search, Settings, Stamp, XCircle } from 'lucide-react'
+import { BookOpenCheck, CheckCheck, ClipboardCopy, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -29,18 +30,25 @@ import {
 interface Me {
   id: string | null
   name: string
-  staff: boolean
+  /** 온비짱 관리자 — 발행 담당자 계정·전용 비밀번호를 정한다 */
+  admin: boolean
+  /** 관리자가 발행 담당자로 지정한 계정 */
+  issuerAccount: boolean
+  /** 지정된 계정이고 전용 비밀번호로 입장해 있음 — 이 앱 안에서 관리자 역할 */
+  issuer: boolean
+  /** 담당자·비밀번호가 정해져 있음 */
+  ready: boolean
 }
 interface Data {
   requests: CodeRequest[]
   settings: CodeSettings
   me: Me
 }
-type View = 'list' | 'form' | 'settings'
+type View = 'list' | 'form' | 'settings' | 'admin'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
 const day = (iso: string) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '')
-const TONE: Record<CodeState, 'brand' | 'warn' | 'neutral'> = { issued: 'warn', done: 'brand', cancelled: 'neutral' }
+const TONE: Record<CodeState, 'brand' | 'warn' | 'neutral'> = { requested: 'warn', done: 'brand', cancelled: 'neutral' }
 
 async function copyText(text: string) {
   try {
@@ -66,6 +74,7 @@ export default function CodeRegTool() {
   const [view, setView] = useState<View>('list')
   const [editing, setEditing] = useState<{ id: string | null; input: CodeRequestInput } | null>(null)
   const [open, setOpen] = useState<CodeRequest | null>(null)
+  const [unlocking, setUnlocking] = useState(false)
   const load = useCallback(() => {
     api<Data>('/codereg')
       .then((d) => {
@@ -100,22 +109,64 @@ export default function CodeRegTool() {
         <Spinner /> 불러오는 중
       </div>
     )
+  const me = data.me
   const tabs = [
     { value: 'list' as const, label: '의뢰 목록', icon: List },
     { value: 'form' as const, label: editing?.id ? '의뢰서 고치기' : '제품코드등록의뢰', icon: FilePlus2 },
-    ...(data.me.staff ? [{ value: 'settings' as const, label: '설정', icon: Settings }] : []),
+    ...(me.issuer ? [{ value: 'settings' as const, label: '발행 설정', icon: Settings }] : []),
+    ...(me.admin ? [{ value: 'admin' as const, label: '담당자 지정', icon: UserCog }] : []),
   ]
+  const lock = async () => {
+    await api('/codereg/lock', { method: 'POST' }).catch(() => {})
+    if (view === 'settings' || editing?.id) {
+      setEditing(null)
+      setView('list')
+    }
+    toast.info('발행 담당자 모드에서 나왔습니다.')
+    load()
+  }
   return (
     <div className="flex flex-col gap-4">
-      <Tabs<View>
-        label="코드등록"
-        value={view}
-        onValue={(v) => {
-          if (v === 'form' && !editing) setEditing({ id: null, input: blankRequest() })
-          setView(v)
-        }}
-        tabs={tabs}
-      />
+      <div className="flex flex-wrap items-end gap-2">
+        <Tabs<View>
+          label="코드등록"
+          value={view}
+          onValue={(v) => {
+            if (v === 'form' && !editing) setEditing({ id: null, input: blankRequest() })
+            setView(v)
+          }}
+          tabs={tabs}
+          className="min-w-0 flex-1"
+        />
+        {me.issuer ? (
+          <span className="flex items-center gap-1.5">
+            <Badge tone="brand">
+              <ShieldCheck className="mr-1 inline size-3.5" aria-hidden />
+              발행 담당자 모드
+            </Badge>
+            <Button size="sm" variant="ghost" icon={LogOut} onClick={lock}>
+              나가기
+            </Button>
+          </span>
+        ) : (
+          me.issuerAccount && (
+            <Button size="sm" icon={KeyRound} onClick={() => setUnlocking(true)}>
+              발행 담당자 입장
+            </Button>
+          )
+        )}
+      </div>
+      {unlocking && (
+        <UnlockDialog
+          ready={me.ready}
+          onClose={() => setUnlocking(false)}
+          onDone={(d) => {
+            setData(d)
+            setUnlocking(false)
+            toast.success('발행 담당자 모드로 들어왔습니다.')
+          }}
+        />
+      )}
       {view === 'list' && <ListView data={data} onOpen={setOpen} onNew={() => startNew()} onMerge={merge} />}
       {view === 'form' && editing && (
         <FormView
@@ -131,13 +182,14 @@ export default function CodeRegTool() {
             setEditing(null)
             setView('list')
             setOpen(r)
-            if (isNew) toast.success(`품번 ${partNo(r)} 발행했습니다.`)
+            if (isNew) toast.success('등록요청을 보냈습니다. 발행 담당자가 승인하면 품번이 나옵니다.')
             else toast.success('의뢰서를 고쳤습니다.')
             load()
           }}
         />
       )}
-      {view === 'settings' && data.me.staff && <SettingsView data={data} onData={setData} />}
+      {view === 'settings' && me.issuer && <SettingsView data={data} onData={setData} />}
+      {view === 'admin' && me.admin && <AdminView />}
       {open && (
         <DetailDialog
           r={data.requests.find((x) => x.id === open.id) ?? open}
@@ -158,19 +210,23 @@ export default function CodeRegTool() {
 // ── 목록 ──────────────────────────────────────────────
 type Filter = 'all' | CodeState
 function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[]) => void }) {
+  const issuer = data.me.issuer
   const [q, setQ] = useState('')
-  const [filter, setFilter] = useState<Filter>('issued')
+  const [filter, setFilter] = useState<Filter>('requested')
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [copied, setCopied] = useState<CodeRequest[] | null>(null)
+  const [copied, setCopied] = useState<{ list: CodeRequest[]; approved: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
   const rows = useMemo(
     () =>
       data.requests
         .filter((r) => (filter === 'all' || r.state === filter) && matches(r, q))
-        .sort((a, b) => b.serial.localeCompare(a.serial)),
+        .sort((a, b) => (b.serial || '99999').localeCompare(a.serial || '99999') || b.createdAt.localeCompare(a.createdAt)),
     [data.requests, filter, q],
   )
   const count = (s: CodeState) => data.requests.filter((r) => r.state === s).length
   const sel = rows.filter((r) => picked.has(r.id))
+  const selReq = sel.filter((r) => r.state === 'requested')
+  const selDone = sel.filter((r) => r.state === 'done')
   const allOn = rows.length > 0 && rows.every((r) => picked.has(r.id))
   const toggle = (id: string) =>
     setPicked((p) => {
@@ -179,19 +235,38 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
       else n.add(id)
       return n
     })
-  const copySel = async () => {
-    const list = sel.filter((r) => r.state !== 'cancelled')
-    if (!list.length) return toast.warn('복사할 의뢰서를 골라 주세요(취소된 의뢰서는 뺍니다).')
+  const copyList = async (list: CodeRequest[], approved: boolean) => {
     const { text } = erpText(list, data.settings)
-    if (await copyText(text)) setCopied(list)
+    if (await copyText(text)) setCopied({ list, approved })
     else toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+  }
+  const approve = async () => {
+    if (!selReq.length) return
+    if (!confirm(`등록요청 ${selReq.length}건을 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`)) return
+    setBusy(true)
+    try {
+      const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: selReq.map((r) => r.id), state: 'done' } })
+      onMerge(out.requests)
+      setPicked(new Set())
+      toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}`)
+      await copyList(out.requests, true)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <div className="flex flex-col gap-3">
-      {!data.settings.upcoming && (
-        <Callout tone="warn" title="아직 발행을 시작할 수 없습니다">
-          {data.me.staff ? '[설정] 탭에서 다음 일련번호를 정해 주세요. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 그다음 번호를 알려 드립니다.' : '스탭 이상이 [설정] 탭에서 다음 일련번호를 정해야 의뢰(발행)할 수 있습니다.'}
+      {!issuer && (
+        <Callout tone="info">
+          등록요청을 보낸 뒤에는 직접 고칠 수 없습니다. 고칠 곳이 있으면 <b>코드발행 담당자에게 연락</b>해 주세요. 담당자가 승인하면 품번 뒤 5자리가 나오고 ‘등록완료’로 바뀝니다.
+        </Callout>
+      )}
+      {issuer && !data.settings.upcoming && (
+        <Callout tone="warn" title="아직 승인(번호 발행)을 할 수 없습니다">
+          [발행 설정] 탭에서 다음 일련번호를 정해 주세요. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 그다음 번호를 알려 드립니다.
         </Callout>
       )}
       <div className="flex flex-wrap items-end gap-2">
@@ -204,9 +279,9 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           value={filter}
           onValue={setFilter}
           options={[
-            { value: 'issued', label: `ERP 대기 ${count('issued')}` },
+            { value: 'requested', label: `등록요청중 ${count('requested')}` },
             { value: 'done', label: `등록완료 ${count('done')}` },
-            { value: 'cancelled', label: `취소 ${count('cancelled')}` },
+            { value: 'cancelled', label: `반려·취소 ${count('cancelled')}` },
             { value: 'all', label: '전체' },
           ]}
         />
@@ -214,37 +289,44 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           새 의뢰
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button icon={ClipboardCopy} onClick={copySel} disabled={!sel.length}>
-          ERP 붙여넣기용 복사{sel.length ? ` (${sel.length})` : ''}
-        </Button>
-        <Button
-          variant="ghost"
-          icon={Download}
-          disabled={!sel.length}
-          onClick={() => {
-            const { text } = erpText(sel.filter((r) => r.state !== 'cancelled'), data.settings)
-            downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)
-          }}
-        >
-          텍스트 파일 받기
-        </Button>
-        <span className="text-xs text-muted">
-          다음 발행 번호: <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b>
-        </span>
-      </div>
+      {issuer && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" icon={Stamp} loading={busy} onClick={approve} disabled={!selReq.length}>
+            승인(번호 발행){selReq.length ? ` ${selReq.length}건` : ''}
+          </Button>
+          <Button icon={ClipboardCopy} onClick={() => copyList(selDone, false)} disabled={!selDone.length}>
+            ERP 붙여넣기용 복사{selDone.length ? ` (${selDone.length})` : ''}
+          </Button>
+          <Button
+            variant="ghost"
+            icon={Download}
+            disabled={!selDone.length}
+            onClick={() => {
+              const { text } = erpText(selDone, data.settings)
+              downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)
+            }}
+          >
+            텍스트 파일 받기
+          </Button>
+          <span className="text-xs text-muted">
+            다음 발행 번호: <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b> · ERP 복사는 등록완료(승인된) 의뢰서만
+          </span>
+        </div>
+      )}
       {!data.requests.length ? (
         <EmptyState icon={FilePlus2} title="아직 의뢰서가 없습니다" className="py-14">
-          [새 의뢰]에서 품번 앞 5자리와 빨간 필수 항목을 채우면 뒤 5자리 일련번호가 발행됩니다.
+          [새 의뢰]에서 품번 앞 5자리와 빨간 필수 항목을 채워 등록요청을 보내세요. 발행 담당자가 승인하면 뒤 5자리 일련번호가 나옵니다.
         </EmptyState>
       ) : (
         <div className="max-h-[70dvh] overflow-auto rounded-xl border border-line bg-surface">
           <table className="w-max min-w-full text-sm">
             <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
               <tr>
-                <th className="px-2 py-2">
-                  <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">모두 고르기</span>} />
-                </th>
+                {issuer && (
+                  <th className="px-2 py-2">
+                    <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">모두 고르기</span>} />
+                  </th>
+                )}
                 {['상태', '품번', '제품명', '소비자가', '출고율(1)', '용도', '자산구분', '등급', '의뢰자', '의뢰일', '문서번호'].map((h) => (
                   <th key={h} className="px-2 py-2 font-semibold whitespace-nowrap">
                     {h}
@@ -255,13 +337,15 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className={clsx('border-t border-line/70 hover:bg-paper/60', r.state === 'cancelled' && 'text-faint line-through')}>
-                  <td className="px-2 py-1.5">
-                    <Checkbox checked={picked.has(r.id)} onChange={() => toggle(r.id)} label={<span className="sr-only">{partNo(r)} 고르기</span>} />
-                  </td>
+                  {issuer && (
+                    <td className="px-2 py-1.5">
+                      <Checkbox checked={picked.has(r.id)} onChange={() => toggle(r.id)} label={<span className="sr-only">{r.name} 고르기</span>} />
+                    </td>
+                  )}
                   <td className="px-2 py-1.5">
                     <Badge tone={TONE[r.state]}>{STATE_LABEL[r.state]}</Badge>
                   </td>
-                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">
+                  <td className={clsx('num px-2 py-1.5 font-semibold whitespace-nowrap', !r.serial && 'text-muted')}>
                     <Hi text={partNo(r)} q={q} />
                   </td>
                   <td className="max-w-72 truncate px-2 py-1.5" title={r.name}>
@@ -284,57 +368,30 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           {!rows.length && <p className="px-3 py-6 text-center text-sm text-muted">조건에 맞는 의뢰서가 없습니다.</p>}
         </div>
       )}
-      {copied && (
-        <CopiedDialog
-          list={copied}
-          data={data}
-          onClose={() => setCopied(null)}
-          onDone={(rs) => {
-            onMerge(rs)
-            setPicked(new Set())
-            setCopied(null)
-          }}
-        />
-      )}
+      {copied && <CopiedDialog list={copied.list} approved={copied.approved} data={data} onClose={() => setCopied(null)} />}
     </div>
   )
 }
 
-/** 복사한 뒤: ERP 에 붙이는 방법·주의할 점, 스탭은 등록완료 표시까지 */
-function CopiedDialog({ list, data, onClose, onDone }: { list: CodeRequest[]; data: Data; onClose: () => void; onDone: (rs: CodeRequest[]) => void }) {
+/** 복사한 뒤: ERP 에 붙이는 방법·주의할 점 */
+function CopiedDialog({ list, approved, data, onClose }: { list: CodeRequest[]; approved: boolean; data: Data; onClose: () => void }) {
   const { warnings } = erpText(list, data.settings)
-  const [busy, setBusy] = useState(false)
-  const waiting = list.filter((r) => r.state === 'issued')
-  const markDone = async () => {
-    setBusy(true)
-    try {
-      const r = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: waiting.map((x) => x.id), state: 'done' } })
-      toast.success(`${r.requests.length}건을 ERP 등록완료로 표시했습니다.`)
-      onDone(r.requests)
-    } catch (e) {
-      toast.error(errText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
   return (
     <Dialog
       open
       onClose={onClose}
-      title={`${list.length}건을 복사했습니다`}
+      title={approved ? `${list.length}건을 승인하고 ERP용으로 복사했습니다` : `${list.length}건을 복사했습니다`}
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            닫기
-          </Button>
-          {data.me.staff && waiting.length > 0 && (
-            <Button variant="primary" icon={CheckCheck} loading={busy} onClick={markDone}>
-              ERP에 저장했어요 — 등록완료로 표시
-            </Button>
-          )}
-        </>
+        <Button variant="primary" onClick={onClose}>
+          확인
+        </Button>
       }
     >
+      {approved && (
+        <p className="mb-3 rounded-md bg-brand-soft px-3 py-2 text-sm text-brand-ink">
+          발행된 품번: <b className="num">{list.map(partNo).join(', ')}</b>
+        </p>
+      )}
       <ol className="list-decimal space-y-1.5 pl-5 text-sm text-ink-2">
         <li>
           ERP 코드등록 화면에서 <b>행 추가</b>로 빈 행을 {list.length}개 만듭니다.
@@ -357,18 +414,77 @@ function CopiedDialog({ list, data, onClose, onDone }: { list: CodeRequest[]; da
   )
 }
 
+/** 발행 담당자 입장 — 코드등록 전용 비밀번호 */
+function UnlockDialog({ ready, onClose, onDone }: { ready: boolean; onClose: () => void; onDone: (d: Data) => void }) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const go = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      onDone(await api<Data>('/codereg/unlock', { method: 'POST', body: { code } }))
+    } catch (e) {
+      setErr(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      title="발행 담당자 입장"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            닫기
+          </Button>
+          <Button variant="primary" icon={LockKeyhole} loading={busy} disabled={!code || !ready} onClick={go}>
+            입장
+          </Button>
+        </>
+      }
+    >
+      {!ready ? (
+        <Callout tone="warn">아직 전용 비밀번호가 정해지지 않았습니다. 관리자에게 문의해 주세요.</Callout>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (code) go()
+          }}
+        >
+          <Field label="코드등록 전용 비밀번호" error={err} hint="온비짱 로그인 비밀번호와 다른, 코드발행 담당자끼리 쓰는 비밀번호입니다. 입장하면 12시간 동안 유지됩니다.">
+            {(id) => <TextInput id={id} type="password" autoComplete="off" autoFocus value={code} onChange={(e) => setCode(e.target.value)} />}
+          </Field>
+        </form>
+      )}
+    </Dialog>
+  )
+}
+
 // ── 상세 ──────────────────────────────────────────────
 function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: CodeRequest; data: Data; onClose: () => void; onEdit: (r: CodeRequest) => void; onCopyNew: (r: CodeRequest) => void; onMerge: (rs: CodeRequest[]) => void }) {
-  const mine = !!r.createdBy?.id && r.createdBy.id === data.me.id
-  const canEdit = data.me.staff || (mine && r.state !== 'done')
+  const issuer = data.me.issuer
   const [busy, setBusy] = useState(false)
   const setState = async (state: CodeState) => {
-    if (state === 'cancelled' && !confirm(`${partNo(r)} 의뢰를 취소할까요? 발행된 일련번호 ${r.serial}은(는) 다시 쓰지 않습니다.`)) return
+    const ask =
+      state === 'done'
+        ? r.serial
+          ? `${partNo(r)}을(를) 다시 등록완료로 바꿀까요?`
+          : `‘${r.name}’을(를) 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`
+        : state === 'cancelled'
+          ? `‘${r.name}’ 의뢰를 반려(취소)할까요?${r.serial ? ` 발행된 일련번호 ${r.serial}은(는) 다시 쓰지 않습니다.` : ''}`
+          : `승인을 취소하고 ‘등록요청중’으로 되돌릴까요?${r.serial ? ` 품번 ${partNo(r)}은(는) 그대로 둡니다.` : ''}`
+    if (!confirm(ask)) return
     setBusy(true)
     try {
       const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: [r.id], state } })
       onMerge(out.requests)
-      toast.success(state === 'cancelled' ? '의뢰를 취소했습니다.' : state === 'done' ? 'ERP 등록완료로 표시했습니다.' : 'ERP 대기로 되돌렸습니다.')
+      const n = out.requests[0]
+      toast.success(state === 'done' ? `승인했습니다 — 품번 ${partNo(n)}` : state === 'cancelled' ? '반려(취소)했습니다.' : '등록요청중으로 되돌렸습니다.')
     } catch (e) {
       toast.error(errText(e))
     } finally {
@@ -401,38 +517,38 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
       }
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
-          {r.state !== 'cancelled' && (
+          {issuer && r.state === 'requested' && (
+            <Button variant="primary" icon={Stamp} loading={busy} onClick={() => setState('done')}>
+              승인(번호 발행)
+            </Button>
+          )}
+          {issuer && r.state === 'done' && (
             <Button icon={ClipboardCopy} onClick={copyOne}>
               ERP 붙여넣기용 복사
+            </Button>
+          )}
+          {issuer && r.state !== 'cancelled' && (
+            <Button variant="ghost" icon={Pencil} onClick={() => onEdit(r)}>
+              고치기
             </Button>
           )}
           <Button variant="ghost" icon={Copy} onClick={() => onCopyNew(r)}>
             복사해서 새 의뢰
           </Button>
-          {canEdit && r.state !== 'cancelled' && (
-            <Button variant="ghost" icon={Pencil} onClick={() => onEdit(r)}>
-              고치기
-            </Button>
-          )}
           <span className="flex-1" />
-          {data.me.staff && r.state === 'issued' && (
-            <Button variant="ghost" icon={CheckCheck} loading={busy} onClick={() => setState('done')}>
-              등록완료 표시
+          {issuer && r.state === 'done' && (
+            <Button variant="ghost" icon={RotateCcw} loading={busy} onClick={() => setState('requested')}>
+              승인 취소
             </Button>
           )}
-          {data.me.staff && r.state === 'done' && (
-            <Button variant="ghost" icon={RotateCcw} loading={busy} onClick={() => setState('issued')}>
-              ERP 대기로
-            </Button>
-          )}
-          {(data.me.staff || mine) && r.state === 'issued' && (
+          {issuer && r.state !== 'cancelled' && (
             <Button variant="ghost" icon={XCircle} loading={busy} onClick={() => setState('cancelled')}>
-              의뢰 취소
+              반려
             </Button>
           )}
-          {(data.me.staff || mine) && r.state === 'cancelled' && (
-            <Button variant="ghost" icon={RotateCcw} loading={busy} onClick={() => setState('issued')}>
-              취소 되돌리기
+          {issuer && r.state === 'cancelled' && (
+            <Button variant="ghost" icon={RotateCcw} loading={busy} onClick={() => setState('requested')}>
+              반려 되돌리기
             </Button>
           )}
         </div>
@@ -441,12 +557,18 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
       <p className="mb-3 text-xs text-muted">
         문서번호 {r.docNo} · 의뢰 {r.createdBy?.name} {day(r.createdAt)}
         {r.updatedAt !== r.createdAt && ` · 고침 ${r.updatedBy?.name} ${day(r.updatedAt)}`}
-        {r.stateBy && r.state !== 'issued' && ` · ${STATE_LABEL[r.state]} ${r.stateBy.name} ${day(r.stateAt ?? '')}`}
+        {r.stateBy && r.state !== 'requested' && ` · ${STATE_LABEL[r.state]} ${r.stateBy.name} ${day(r.stateAt ?? '')}`}
       </p>
-      <div className="mb-3 rounded-lg border border-brand/30 bg-brand-soft px-4 py-3">
-        <span className="text-xs font-semibold text-brand-ink">품번</span>
-        <p className="num font-display text-2xl text-brand-ink">{partNo(r)}</p>
+      <div className={clsx('mb-3 rounded-lg border px-4 py-3', r.serial ? 'border-brand/30 bg-brand-soft' : 'border-dashed border-line-strong bg-sunken')}>
+        <span className={clsx('text-xs font-semibold', r.serial ? 'text-brand-ink' : 'text-muted')}>품번</span>
+        <p className={clsx('num font-display text-2xl', r.serial ? 'text-brand-ink' : 'text-muted')}>{partNo(r)}</p>
+        {!r.serial && <p className="text-xs text-muted">뒤 5자리는 발행 담당자가 승인할 때 나옵니다.</p>}
       </div>
+      {!issuer && r.state === 'requested' && (
+        <Callout tone="info" className="mb-3">
+          요청한 뒤에는 직접 고칠 수 없습니다. 고칠 곳이 있으면 코드발행 담당자에게 연락해 주세요.
+        </Callout>
+      )}
       <div className="grid gap-x-6 sm:grid-cols-3">
         {cell('제품명', r.name, true)}
         {cell('기존제품코드', r.oldCode)}
@@ -510,7 +632,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
       return n
     })
   const setErp = <K extends keyof CodeRequestInput['erp']>(k: K, v: CodeRequestInput['erp'][K]) => setF((p) => ({ ...p, erp: { ...p.erp, [k]: v } }))
-  const people = Object.keys(data.settings.people).sort((a, b) => a.localeCompare(b, 'ko'))
+  const people = [...data.settings.peopleNames].sort((a, b) => a.localeCompare(b, 'ko'))
   const cls = /^\d{5}$/.test(f.prefix) ? data.settings.classes[f.prefix] : undefined
 
   const missing: Partial<Record<keyof CodeRequestInput, boolean>> = {
@@ -534,6 +656,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
   const submit = async () => {
     setTried(true)
     if (missCount) return toast.warn(`빨간 필수 항목 ${missCount}개를 채워 주세요.`)
+    if (!editing.id && !confirm('등록요청을 보낼까요?\n보낸 뒤에는 직접 고칠 수 없습니다(고칠 곳이 있으면 코드발행 담당자에게 연락).')) return
     setBusy(true)
     try {
       const out = editing.id
@@ -546,12 +669,13 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
       setBusy(false)
     }
   }
-  const serialNote = editing.id ? '일련번호는 그대로입니다' : data.settings.upcoming ? `의뢰하면 ${String(data.settings.upcoming).padStart(5, '0')}번 무렵이 발행됩니다` : '아직 발행 번호가 정해지지 않았습니다'
+  const current = editing.id ? data.requests.find((r) => r.id === editing.id) : undefined
+  const serialNote = editing.id ? (current?.serial ? '일련번호는 그대로입니다' : '승인할 때 발행됩니다') : '발행 담당자가 승인할 때 겹치지 않는 번호가 나옵니다'
 
   return (
     <div className="flex flex-col gap-5">
       <Callout tone="info">
-        <b className="text-danger">빨간 제목</b>은 필수, 검은 제목은 선택입니다. 필수 항목을 다 채워야 품번 뒤 5자리(아트번호)가 발행됩니다. 발행된 번호는 다른 품목과 절대 겹치지 않고, 의뢰를 취소해도 다시 쓰지 않습니다.
+        <b className="text-danger">빨간 제목</b>은 필수, 검은 제목은 선택입니다. 필수 항목을 다 채워야 등록요청을 보낼 수 있습니다. 코드발행 담당자가 승인하면 품번 뒤 5자리(아트번호)가 발행되고 ‘등록완료’가 됩니다. <b>요청한 뒤에는 직접 고칠 수 없으니</b> 보내기 전에 한 번 더 확인해 주세요.
       </Callout>
 
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
@@ -561,7 +685,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
         <span className="hidden pb-2 text-2xl text-faint sm:block">-</span>
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold text-ink-2">뒤 5자리(일련번호)</span>
-          <div className="num flex h-10 items-center rounded-md border border-dashed border-line-strong bg-sunken px-3 text-lg text-muted">{editing.id ? data.requests.find((r) => r.id === editing.id)?.serial : '발행 때 자동'}</div>
+          <div className="num flex h-10 items-center rounded-md border border-dashed border-line-strong bg-sunken px-3 text-lg text-muted">{editing.id ? current?.serial || '승인 때 발행' : '승인 때 발행'}</div>
           <span className="text-xs text-muted">{serialNote}</span>
         </div>
       </section>
@@ -641,7 +765,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
             ['devManager', '개발담당자'],
           ] as const
         ).map(([k, label]) => (
-          <Field key={k} label={label} hint={f[k] && !data.settings.people[f[k]] ? '사번을 모르는 이름입니다(ERP에서 직접 고르면 됩니다)' : undefined}>
+          <Field key={k} label={label} hint={f[k] && !data.settings.peopleNames.includes(f[k]) ? '목록에 없는 이름입니다(ERP에서 직접 고르게 됩니다)' : undefined}>
             {(id) => <TextInput id={id} list="codereg-people" value={f[k]} onChange={(e) => set(k, e.target.value)} placeholder="이름" />}
           </Field>
         ))}
@@ -675,8 +799,8 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
       </section>
 
       <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-2 border-t border-line bg-paper/95 px-1 py-3 backdrop-blur">
-        <Button variant="primary" size="lg" icon={editing.id ? Save : Stamp} loading={busy} onClick={submit}>
-          {editing.id ? '고친 내용 저장' : '코드등록 의뢰(번호 발행)'}
+        <Button variant="primary" size="lg" icon={editing.id ? Save : Send} loading={busy} onClick={submit}>
+          {editing.id ? '고친 내용 저장' : '코드등록 요청 보내기'}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
           닫기
@@ -690,10 +814,10 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
 // ── 설정(스탭 이상) ───────────────────────────────────
 function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void }) {
   const s = data.settings
-  const [next, setNext] = useState<number | null>(s.nextSerial)
-  const [prefix, setPrefix] = useState(s.barcodePrefix)
+  const [next, setNext] = useState<number | null>(s.nextSerial ?? null)
+  const [prefix, setPrefix] = useState(s.barcodePrefix ?? '')
   const [peopleText, setPeopleText] = useState(() =>
-    Object.entries(s.people)
+    Object.entries(s.people ?? {})
       .sort(([a], [b]) => a.localeCompare(b, 'ko'))
       .map(([n, id]) => `${n} ${id}`)
       .join('\n'),
@@ -701,7 +825,9 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
   const [erp, setErp] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [learned, setLearned] = useState<string | null>(null)
-  const suggest = Math.max(s.maxUsed, s.maxIssued) + 1
+  const maxUsed = s.maxUsed ?? 0
+  const maxIssued = s.maxIssued ?? 0
+  const suggest = Math.max(maxUsed, maxIssued) + 1
   const save = async (body: Record<string, unknown>, what: string) => {
     setBusy(what)
     try {
@@ -722,9 +848,9 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
       const l = d.learned
       setLearned(`품목 ${l.rows}줄을 읽었습니다. 일련번호 ${l.serials}개(가장 큰 번호 ${String(l.maxSerial).padStart(5, '0')}) · 품목분류 ${l.classes}종 · 담당자 ${l.people}명을 배웠습니다.${l.bumped ? ` 다음 일련번호를 ${String(d.settings.nextSerial).padStart(5, '0')}(으)로 올렸습니다.` : ''}`)
       setErp('')
-      setNext(d.settings.nextSerial)
+      setNext(d.settings.nextSerial ?? null)
       setPeopleText(
-        Object.entries(d.settings.people)
+        Object.entries(d.settings.people ?? {})
           .sort(([a], [b]) => a.localeCompare(b, 'ko'))
           .map(([n, id]) => `${n} ${id}`)
           .join('\n'),
@@ -758,14 +884,14 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
             배우기
           </Button>
           <span className="text-xs text-muted">
-            지금까지: 쓴 번호 {s.usedCount.toLocaleString()}개(가장 큰 번호 {s.maxUsed ? String(s.maxUsed).padStart(5, '0') : '없음'}) · 품목분류 {Object.keys(s.classes).length}종 · 담당자 {Object.keys(s.people).length}명
+            지금까지: 쓴 번호 {(s.usedCount ?? 0).toLocaleString()}개(가장 큰 번호 {maxUsed ? String(maxUsed).padStart(5, '0') : '없음'}) · 품목분류 {Object.keys(s.classes).length}종 · 담당자 {Object.keys(s.people ?? {}).length}명
           </span>
         </div>
         {learned && <Callout tone="success">{learned}</Callout>}
       </section>
 
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
-        <Field label="다음 일련번호(뒤 5자리)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${s.maxIssued ? String(s.maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
+        <Field label="다음 일련번호(뒤 5자리)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
           {(id) => (
             <div className="flex gap-2">
               <NumberInput id={id} value={next} onValue={setNext} />
@@ -817,6 +943,102 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
           </div>
         </details>
       )}
+    </div>
+  )
+}
+
+// ── 관리자: 발행 담당자 지정 ──────────────────────────
+interface AdminData {
+  users: { id: string; name: string; username: string; role: string }[]
+  issuers: string[]
+  hasPass: boolean
+  passAt: string | null
+}
+const ROLE_LABEL: Record<string, string> = { admin: '관리자', staff: '스탭', member: '직원', general: '사용자' }
+function AdminView() {
+  const [d, setD] = useState<AdminData | null>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [q, setQ] = useState('')
+  const [pass, setPass] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  useEffect(() => {
+    api<AdminData>('/codereg/admin')
+      .then((x) => {
+        setD(x)
+        setPicked(new Set(x.issuers))
+      })
+      .catch((e) => toast.error(errText(e)))
+  }, [])
+  if (!d)
+    return (
+      <div className="flex items-center gap-2 py-10 text-muted">
+        <Spinner /> 불러오는 중
+      </div>
+    )
+  const save = async (body: Record<string, unknown>, what: string) => {
+    setBusy(what)
+    try {
+      const x = await api<Omit<AdminData, 'users'>>('/codereg/admin', { method: 'PUT', body })
+      setD({ ...d, ...x })
+      setPicked(new Set(x.issuers))
+      if (what === 'pass') setPass('')
+      toast.success(what !== 'pass' ? '발행 담당자를 저장했습니다.' : d.hasPass ? '전용 비밀번호를 바꿨습니다. 담당자는 새 비밀번호로 다시 입장해야 합니다.' : '전용 비밀번호를 정했습니다. 담당자에게만 알려 주세요.')
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const shown = d.users.filter((u) => !q || `${u.name} ${u.username}`.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <div className="flex flex-col gap-5">
+      <Callout tone="info">
+        코드발행 담당자는 온비짱 등급(스탭·직원)과 상관없이 <b>여기서 지정한 계정</b>만 될 수 있습니다. 지정된 사람은 [발행 담당자 입장]에서 <b>코드등록 전용 비밀번호</b>를 넣어야 이 앱 안에서 승인·고치기·반려·발행 설정을 할 수 있습니다. 관리자도 승인하려면 자기 계정을 담당자로 지정하고 입장해야 합니다.
+      </Callout>
+      <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+        <h3 className="flex items-center gap-2 font-semibold text-ink">
+          <UserCog className="size-4 text-brand" aria-hidden /> 발행 담당자 계정 ({picked.size}명)
+        </h3>
+        <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름·아이디로 찾기" aria-label="계정 찾기" />
+        <div className="grid max-h-80 gap-1 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
+          {shown.map((u) => (
+            <Checkbox
+              key={u.id}
+              checked={picked.has(u.id)}
+              onChange={(v) =>
+                setPicked((p) => {
+                  const n = new Set(p)
+                  if (v) n.add(u.id)
+                  else n.delete(u.id)
+                  return n
+                })
+              }
+              label={
+                <span>
+                  {u.name} <span className="text-xs text-muted">({u.username} · {ROLE_LABEL[u.role] ?? u.role})</span>
+                </span>
+              }
+            />
+          ))}
+        </div>
+        <div>
+          <Button variant="primary" icon={Save} loading={busy === 'issuers'} onClick={() => save({ issuers: [...picked] }, 'issuers')}>
+            담당자 저장
+          </Button>
+        </div>
+      </section>
+      <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+        <Field label="코드등록 전용 비밀번호" hint={d.hasPass ? `정해져 있음${d.passAt ? ` (${day(d.passAt)} 변경)` : ''} — 새로 정하면 입장해 있던 담당자도 다시 입장해야 합니다.` : '아직 없습니다. 4자 이상으로 정해 담당자에게만 알려 주세요.'}>
+          {(id) => (
+            <div className="flex gap-2">
+              <TextInput id={id} type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder={d.hasPass ? '새 비밀번호' : '비밀번호'} />
+              <Button icon={KeyRound} loading={busy === 'pass'} disabled={pass.length < 4} onClick={() => save({ passcode: pass }, 'pass')}>
+                {d.hasPass ? '바꾸기' : '정하기'}
+              </Button>
+            </div>
+          )}
+        </Field>
+      </section>
     </div>
   )
 }
