@@ -124,7 +124,10 @@ export function ean13(body12: string): string {
   const sum = [...body12].reduce((s, d, i) => s + Number(d) * (i % 2 ? 3 : 1), 0)
   return body12 + ((10 - (sum % 10)) % 10)
 }
-export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) => r.erp.barcode || (s.barcodePrefix && r.serial ? ean13(s.barcodePrefix + r.serial) : '')
+/** 회사 바코드 앞 7자리(기본). 발행 설정에서 바꿀 수 있다 */
+export const DEFAULT_BARCODE_PREFIX = '8801237'
+/** 규격(바코드번호): 직접 적은 값이 없으면 앞 7자리 + 일련번호 5자리 + 검사 숫자(EAN-13) */
+export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) => r.erp.barcode || (r.serial ? ean13((s.barcodePrefix || DEFAULT_BARCODE_PREFIX) + r.serial) : '')
 
 // ── ERP 136칸 ─────────────────────────────────────────
 const SP50 = ' '.repeat(50)
@@ -224,4 +227,43 @@ export function matches(r: CodeRequest, q: string) {
   const k = norm(q)
   if (!k) return true
   return norm([partNo(r), r.name, r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
+}
+
+// ── 품목단가등록 그리드 ─────────────────────────────────
+/** ERP 품목단가등록 그리드의 칸(맨 앞은 행 번호 자리) — 붙여넣기 순서 */
+export const PRICE_COLS = ['', '품명', '품번', '규격', '단위', '적용시작일', '화폐', '적용종료일', '소비자가', '출고율', '대리점가', '출고율2'] as const
+export interface PriceOptions {
+  /** 적용시작일 YYYY-MM-DD */
+  start: string
+  /** 적용종료일(비우면 빈칸) */
+  end: string
+  currency: string
+  unit: string
+}
+export const defaultPriceOptions = (today: string): PriceOptions => ({ start: today, end: '', currency: 'KRW', unit: 'EA' })
+const numText = (v: number | null) => (v == null ? '' : String(v))
+/** 의뢰서 한 장 → 품목단가 그리드 한 줄 */
+export function priceRow(r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions): string[] {
+  const v: Record<(typeof PRICE_COLS)[number], string> = {
+    '': '',
+    품명: r.name,
+    품번: partNo(r),
+    규격: barcodeOf(r, s),
+    단위: o.unit,
+    적용시작일: o.start,
+    화폐: o.currency,
+    적용종료일: o.end,
+    소비자가: numText(r.price),
+    출고율: numText(r.outRate1),
+    대리점가: numText(r.outPrice1),
+    출고율2: numText(r.realRate2),
+  }
+  return PRICE_COLS.map((c) => v[c])
+}
+/** 여러 장 → 품목단가 그리드에 붙여 넣을 글(번호가 나온 것만) */
+export function priceText(list: CodeRequest[], s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions) {
+  return list
+    .filter((r) => r.serial)
+    .map((r) => priceRow(r, s, o).map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t'))
+    .join('\r\n') + '\r\n'
 }

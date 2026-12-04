@@ -2,7 +2,7 @@
 // 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
 // 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { BookOpenCheck, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
+import { BookOpenCheck, CalendarDays, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -13,8 +13,11 @@ import {
   barcodeOf,
   blankRequest,
   calcOutPrice,
+  defaultPriceOptions,
   erpText,
   inputOf,
+  priceText,
+  type PriceOptions,
   labelOf,
   matches,
   NO_GRADE,
@@ -45,7 +48,7 @@ interface Data {
   settings: CodeSettings
   me: Me
 }
-type View = 'list' | 'form' | 'settings' | 'admin'
+type View = 'list' | 'form' | 'price' | 'settings' | 'admin'
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
@@ -115,12 +118,13 @@ export default function CodeRegTool() {
   const tabs = [
     { value: 'list' as const, label: '의뢰 목록', icon: List },
     { value: 'form' as const, label: editing?.id ? '의뢰서 고치기' : '제품코드등록의뢰', icon: FilePlus2 },
+    ...(me.issuer ? [{ value: 'price' as const, label: '품목단가등록', icon: CalendarDays }] : []),
     ...(me.issuer ? [{ value: 'settings' as const, label: '발행 설정', icon: Settings }] : []),
     ...(me.admin ? [{ value: 'admin' as const, label: '담당자 지정', icon: UserCog }] : []),
   ]
   const lock = async () => {
     await api('/codereg/lock', { method: 'POST' }).catch(() => {})
-    if (view === 'settings' || editing?.id) {
+    if (view === 'settings' || view === 'price' || editing?.id) {
       setEditing(null)
       setView('list')
     }
@@ -190,6 +194,7 @@ export default function CodeRegTool() {
           }}
         />
       )}
+      {view === 'price' && me.issuer && <PriceView data={data} onOpen={setOpen} />}
       {view === 'settings' && me.issuer && <SettingsView data={data} onData={setData} />}
       {view === 'admin' && me.admin && <AdminView />}
       {open && (
@@ -327,7 +332,18 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             등록완료 모두 고르기
           </Button>
           <Button icon={ClipboardCopy} onClick={() => copyList(selDone, false)} disabled={!selDone.length}>
-            선택한 코드 ERP 붙여넣기용 복사{selDone.length ? ` (${selDone.length}건)` : ''}
+            코드등록 ERP 복사{selDone.length ? ` (${selDone.length}건)` : ''}
+          </Button>
+          <Button
+            icon={ClipboardCopy}
+            disabled={!selDone.length}
+            onClick={async () => {
+              const o = defaultPriceOptions(day(new Date().toISOString()))
+              if (await copyText(priceText(selDone, data.settings, o))) toast.success(`${selDone.length}건을 품목단가등록용으로 복사했습니다(적용시작일 ${o.start}). 날짜·화폐를 바꾸려면 [품목단가등록] 탭을 쓰세요.`)
+              else toast.error('클립보드에 넣지 못했습니다.')
+            }}
+          >
+            품목단가 ERP 복사{selDone.length ? ` (${selDone.length}건)` : ''}
           </Button>
           <Button
             variant="ghost"
@@ -681,9 +697,21 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
             </Button>
           )}
           {issuer && r.state === 'done' && (
-            <Button icon={ClipboardCopy} onClick={copyOne}>
-              ERP 붙여넣기용 복사
-            </Button>
+            <>
+              <Button icon={ClipboardCopy} onClick={copyOne}>
+                코드등록 ERP 복사
+              </Button>
+              <Button
+                icon={ClipboardCopy}
+                onClick={async () => {
+                  const o = defaultPriceOptions(day(new Date().toISOString()))
+                  if (await copyText(priceText([r], data.settings, o))) toast.success(`품목단가등록용으로 복사했습니다(적용시작일 ${o.start}, ${o.currency}). 날짜를 바꾸려면 [품목단가등록] 탭을 쓰세요.`)
+                  else toast.error('클립보드에 넣지 못했습니다.')
+                }}
+              >
+                품목단가 ERP 복사
+              </Button>
+            </>
           )}
           {issuer && r.state !== 'cancelled' && (
             <Button variant="ghost" icon={Pencil} onClick={() => onEdit(r)}>
@@ -943,7 +971,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
           <div className="grid gap-4 border-t border-line px-4 py-4 sm:grid-cols-3">
             <Field label="관리사업장">{(id) => <Select id={id} value={f.erp.site} onValue={(v) => setErp('site', v)} options={opts('site').slice(1)} />}</Field>
             <Field label="상태">{(id) => <Select id={id} value={f.erp.status} onValue={(v) => setErp('status', v)} options={opts('status').slice(1)} />}</Field>
-            <Field label="규격(바코드번호)" hint={data.settings.barcodePrefix ? '비우면 바코드 앞자리 + 일련번호로 자동' : undefined}>
+            <Field label="규격(바코드번호)" hint="비우면 8801237 + 일련번호 + 검사 숫자로 자동(EAN-13)">
               {(id) => <TextInput id={id} inputMode="numeric" value={f.erp.barcode} onChange={(e) => setErp('barcode', e.target.value.replace(/\D/g, '').slice(0, 20))} />}
             </Field>
             <Field label="판매등급">{(id) => <TextInput id={id} value={f.erp.salesGrade} onChange={(e) => setErp('salesGrade', e.target.value)} />}</Field>
@@ -1059,7 +1087,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
             </div>
           )}
         </Field>
-        <Field label="바코드 앞자리(7자리)" hint="채우면 규격(바코드번호)을 앞자리 7 + 일련번호 5 + 검사 숫자로 자동으로 만듭니다. 비우면 만들지 않습니다.">
+        <Field label="바코드 앞자리(7자리)" hint="규격(바코드번호)을 앞자리 7 + 일련번호 5 + 검사 숫자(EAN-13)로 자동으로 만듭니다. 비우면 기본값 8801237을 씁니다.">
           {(id) => (
             <div className="flex gap-2">
               <TextInput id={id} inputMode="numeric" maxLength={7} value={prefix} onChange={(e) => setPrefix(e.target.value.replace(/\D/g, ''))} className="num" />
@@ -1197,6 +1225,129 @@ function AdminView() {
           )}
         </Field>
       </section>
+    </div>
+  )
+}
+
+// ── 품목단가등록(발행 담당자) ─────────────────────────
+/** 승인된 의뢰서의 단가(소비자가·출고율·대리점가·출고율2)를 ERP 품목단가등록 그리드에 붙여 넣을 모양으로 */
+function PriceView({ data, onOpen }: { data: Data; onOpen: (r: CodeRequest) => void }) {
+  const [o, setO] = useState<PriceOptions>(() => {
+    const base = defaultPriceOptions(day(new Date().toISOString()))
+    try {
+      const saved = JSON.parse(localStorage.getItem('codereg.price') ?? 'null') as Partial<PriceOptions> | null
+      return { ...base, currency: saved?.currency || base.currency, unit: saved?.unit || base.unit }
+    } catch {
+      return base
+    }
+  })
+  const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
+    setO((p) => {
+      const n = { ...p, [k]: v }
+      try {
+        localStorage.setItem('codereg.price', JSON.stringify({ currency: n.currency, unit: n.unit }))
+      } catch {
+        // 저장 못 해도 화면은 그대로
+      }
+      return n
+    })
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const rows = useMemo(
+    () =>
+      data.requests
+        .filter((r) => r.state === 'done' && r.serial && matches(r, q))
+        .sort((a, b) => b.serial.localeCompare(a.serial)),
+    [data.requests, q],
+  )
+  const sel = rows.filter((r) => picked.has(r.id))
+  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.id))
+  const copy = async () => {
+    if (!sel.length) return
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(o.start)) return toast.warn('적용시작일을 골라 주세요.')
+    if (await copyText(priceText(sel, data.settings, o))) toast.success(`${sel.length}건을 품목단가등록용으로 복사했습니다. ERP 품목단가등록 화면에서 빈 행의 ‘품명’ 칸을 누르고 Ctrl+V 하세요.`)
+    else toast.error('클립보드에 넣지 못했습니다.')
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <Callout tone="info">
+        등록완료(승인)된 코드의 의뢰 내용(제품명·소비자가·출고율(1)·출고가(1)·실출고율(2))을 불러옵니다. 품번은 <b>앞 5자리-뒤 5자리</b>, 규격은 <b>8801237 + 일련번호 + 검사 숫자</b>(EAN-13)로 자동으로 채웁니다. 단가를 고치려면 의뢰서를 열어 [고치기]를 쓰세요.
+      </Callout>
+      <section className="grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-4">
+        <Field label={<span className="text-danger">적용시작일 *</span>}>{(id) => <TextInput id={id} type="date" value={o.start} onChange={(e) => setOpt('start', e.target.value)} />}</Field>
+        <Field label="적용종료일" hint="비우면 빈칸">
+          {(id) => <TextInput id={id} type="date" value={o.end} onChange={(e) => setOpt('end', e.target.value)} />}
+        </Field>
+        <Field label={<span className="text-danger">화폐 *</span>}>{(id) => <TextInput id={id} value={o.currency} onChange={(e) => setOpt('currency', e.target.value.trim())} />}</Field>
+        <Field label={<span className="text-danger">단위 *</span>}>{(id) => <TextInput id={id} value={o.unit} onChange={(e) => setOpt('unit', e.target.value.trim())} />}</Field>
+      </section>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+          <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="품번·제품명 일부로 찾기" className="pl-9" aria-label="단가 찾기" />
+        </div>
+        <Button variant="primary" icon={ClipboardCopy} disabled={!sel.length} onClick={copy}>
+          품목단가 ERP 복사{sel.length ? ` (${sel.length}건)` : ''}
+        </Button>
+      </div>
+      {!rows.length ? (
+        <EmptyState icon={CalendarDays} title="등록완료된 코드가 없습니다" className="py-12">
+          의뢰 목록에서 등록요청을 승인하면 여기에 나옵니다.
+        </EmptyState>
+      ) : (
+        <div className="max-h-[65dvh] overflow-auto rounded-xl border border-line bg-surface">
+          <table className="w-max min-w-full text-sm">
+            <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
+              <tr>
+                <th className="px-2 py-2">
+                  <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">단가 모두 고르기</span>} />
+                </th>
+                {['품명', '품번', '규격', '단위', '적용시작일', '화폐', '소비자가', '출고율', '대리점가', '출고율2'].map((h) => (
+                  <th key={h} className={clsx('px-2 py-2 font-semibold whitespace-nowrap', ['소비자가', '출고율', '대리점가', '출고율2'].includes(h) && 'text-right')}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-line/70 hover:bg-paper/60">
+                  <td className="px-2 py-1.5">
+                    <Checkbox
+                      checked={picked.has(r.id)}
+                      onChange={() =>
+                        setPicked((p) => {
+                          const n = new Set(p)
+                          if (n.has(r.id)) n.delete(r.id)
+                          else n.add(r.id)
+                          return n
+                        })
+                      }
+                      label={<span className="sr-only">{r.name} 고르기</span>}
+                    />
+                  </td>
+                  <td className="max-w-72 truncate px-2 py-1.5" title={r.name}>
+                    <button type="button" className="font-semibold text-ink hover:underline" onClick={() => onOpen(r)}>
+                      <Hi text={r.name} q={q} />
+                    </button>
+                  </td>
+                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">
+                    <Hi text={partNo(r)} q={q} />
+                  </td>
+                  <td className="num px-2 py-1.5 whitespace-nowrap">{barcodeOf(r, data.settings)}</td>
+                  <td className="px-2 py-1.5">{o.unit}</td>
+                  <td className="num px-2 py-1.5 whitespace-nowrap">{o.start}</td>
+                  <td className="px-2 py-1.5">{o.currency}</td>
+                  <td className="num px-2 py-1.5 text-right">{fmt(r.price)}</td>
+                  <td className="num px-2 py-1.5 text-right">{r.outRate1 ?? ''}</td>
+                  <td className="num px-2 py-1.5 text-right">{fmt(r.outPrice1)}</td>
+                  <td className="num px-2 py-1.5 text-right">{r.realRate2 ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

@@ -13,6 +13,8 @@ import path from 'node:path'
 import { cleanRequest, parseErpText } from '../lib/codereg.mjs'
 
 const MAX_SERIAL = 99999
+/** 회사 바코드 앞 7자리 기본값(설정에서 바꿀 수 있음) */
+const DEFAULT_BARCODE = '8801237'
 const COOKIE = 'ob_codereg'
 const UNLOCK_TTL = 12 * 3600e3
 const TRIES = 5
@@ -120,7 +122,7 @@ export default async function coderegRoutes(app, ctx) {
         upcoming: peekSerial(),
         classes: Object.fromEntries(Object.entries(settings.classes).map(([k, c]) => [k, issuer ? c : { codes: [], names: c.names }])),
         peopleNames: names,
-        ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()) } : {}),
+        ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix || DEFAULT_BARCODE, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()) } : {}),
       },
       me: { ...who(req), admin: isAdmin(req), issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass },
     }
@@ -308,7 +310,7 @@ export default async function coderegRoutes(app, ctx) {
       if (b.barcodePrefix !== undefined) {
         const p = String(b.barcodePrefix ?? '').replace(/\D/g, '')
         if (p && p.length !== 7) {
-          fail = '바코드 앞자리는 숫자 7자리로 적어 주세요(비우면 바코드를 자동으로 만들지 않습니다).'
+          fail = '바코드 앞자리는 숫자 7자리로 적어 주세요(비우면 기본값 8801237).'
           return
         }
         settings.barcodePrefix = p
