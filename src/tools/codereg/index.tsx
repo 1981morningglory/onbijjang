@@ -2,7 +2,7 @@
 // 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
 // 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { CalendarDays, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
+import { CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -48,7 +48,7 @@ interface Data {
   settings: CodeSettings
   me: Me
 }
-type View = 'list' | 'form' | 'erp' | 'price' | 'settings' | 'admin'
+type View = 'list' | 'form' | 'settings' | 'admin'
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
@@ -116,16 +116,14 @@ export default function CodeRegTool() {
     )
   const me = data.me
   const tabs = [
-    { value: 'list' as const, label: '의뢰 목록', icon: List },
     { value: 'form' as const, label: editing?.id ? '의뢰서 고치기' : '제품코드등록의뢰', icon: FilePlus2 },
-    ...(me.issuer ? [{ value: 'erp' as const, label: '코드등록 ERP', icon: ClipboardCopy }] : []),
-    ...(me.issuer ? [{ value: 'price' as const, label: '품목단가등록', icon: CalendarDays }] : []),
+    { value: 'list' as const, label: '의뢰 목록', icon: List },
     ...(me.issuer ? [{ value: 'settings' as const, label: '발행 설정', icon: Settings }] : []),
     ...(me.admin ? [{ value: 'admin' as const, label: '담당자 지정', icon: UserCog }] : []),
   ]
   const lock = async () => {
     await api('/codereg/lock', { method: 'POST' }).catch(() => {})
-    if (view === 'settings' || view === 'price' || view === 'erp' || editing?.id) {
+    if (view === 'settings' || editing?.id) {
       setEditing(null)
       setView('list')
     }
@@ -195,8 +193,6 @@ export default function CodeRegTool() {
           }}
         />
       )}
-      {view === 'erp' && me.issuer && <ErpView data={data} onOpen={setOpen} />}
-      {view === 'price' && me.issuer && <PriceView data={data} onOpen={setOpen} />}
       {view === 'settings' && me.issuer && <SettingsView data={data} onData={setData} />}
       {view === 'admin' && me.admin && <AdminView />}
       {open && (
@@ -216,16 +212,38 @@ export default function CodeRegTool() {
   )
 }
 
-// ── 목록 ──────────────────────────────────────────────
+// ── 의뢰 목록(승인·코드등록 ERP·품목단가 ERP 복사를 한곳에서) ───
 type Filter = 'all' | CodeState
+const PRICE_KEY = 'codereg.price'
+function loadPriceOptions(): PriceOptions {
+  const base = defaultPriceOptions(day(new Date().toISOString()))
+  try {
+    const saved = JSON.parse(localStorage.getItem(PRICE_KEY) ?? 'null') as Partial<PriceOptions> | null
+    return { ...base, currency: saved?.currency || base.currency, unit: saved?.unit || base.unit }
+  } catch {
+    return base
+  }
+}
 function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[]) => void }) {
   const issuer = data.me.issuer
   const [q, setQ] = useState('')
-  const [filter, setFilter] = useState<Filter>('requested')
+  const [filter, setFilter] = useState<Filter>('all')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [copied, setCopied] = useState<{ list: CodeRequest[]; approved: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
+  const [po, setPo] = useState<PriceOptions>(loadPriceOptions)
+  const [done, setDone] = useState<Record<string, true>>({})
+  const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
+    setPo((p) => {
+      const n = { ...p, [k]: v }
+      try {
+        localStorage.setItem(PRICE_KEY, JSON.stringify({ currency: n.currency, unit: n.unit }))
+      } catch {
+        // 저장 못 해도 화면은 그대로
+      }
+      return n
+    })
   const rows = useMemo(
     () =>
       data.requests
@@ -245,10 +263,18 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
       else n.add(id)
       return n
     })
-  const copyList = async (list: CodeRequest[], approved: boolean) => {
-    const { text } = erpText(list, data.settings)
-    if (await copyText(text)) setCopied({ list, approved })
-    else toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+  const mark = (list: CodeRequest[], kind: 'code' | 'price') => setDone((d) => ({ ...d, ...Object.fromEntries(list.map((r) => [`${kind}:${r.id}`, true as const])) }))
+  const copyCode = async (list: CodeRequest[], approved: boolean, quiet = false) => {
+    if (!(await copyText(erpText(list, data.settings).text))) return toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+    mark(list, 'code')
+    if (quiet) toast.success(`${partNo(list[0])} 코드등록용으로 복사했습니다. ERP 코드등록 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.`)
+    else setCopied({ list, approved })
+  }
+  const copyPrice = async (list: CodeRequest[]) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(po.start)) return toast.warn('품목단가 적용시작일을 골라 주세요.')
+    if (!(await copyText(priceText(list, data.settings, po)))) return toast.error('클립보드에 넣지 못했습니다.')
+    mark(list, 'price')
+    toast.success(`${list.length === 1 ? partNo(list[0]) : `${list.length}건`} 품목단가등록용으로 복사했습니다(적용시작일 ${po.start}). ERP 품목단가등록 빈 행의 ‘품명’ 칸을 누르고 Ctrl+V 하세요.`)
   }
   const approve = async (list: CodeRequest[] = selReq) => {
     if (!list.length) return
@@ -258,16 +284,16 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
     try {
       const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: list.map((r) => r.id), state: 'done' } })
       onMerge(out.requests)
-      setFilter('done')
+      if (filter === 'requested') setFilter('all')
       setPicked(new Set(out.requests.map((r) => r.id)))
-      toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}`)
-      await copyList(out.requests, true)
+      toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}. 같은 줄의 [코드등록]·[품목단가]로 ERP에 붙여 넣으세요.`)
     } catch (e) {
       toast.error(errText(e))
     } finally {
       setBusy(false)
     }
   }
+  const head = ['품번', '제품명', '소비자가', '출고율(1)', '용도', '자산구분', '등급', '의뢰자', '의뢰일', '문서번호']
 
   return (
     <div className="flex flex-col gap-3">
@@ -296,10 +322,10 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           value={filter}
           onValue={setFilter}
           options={[
+            { value: 'all', label: `전체 ${data.requests.length}` },
             { value: 'requested', label: `등록요청중 ${count('requested')}` },
             { value: 'done', label: `등록완료 ${count('done')}` },
             { value: 'cancelled', label: `반려·취소 ${count('cancelled')}` },
-            { value: 'all', label: '전체' },
           ]}
         />
         <Button variant="primary" icon={FilePlus2} onClick={onNew}>
@@ -326,59 +352,55 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
         <span className="text-xs text-muted">양식에 여러 품목을 적어 [대량등록]으로 올리면 한꺼번에 등록요청됩니다.</span>
       </div>
       {issuer && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" icon={Stamp} loading={busy} onClick={() => approve()} disabled={!selReq.length}>
-            승인(번호 발행){selReq.length ? ` ${selReq.length}건` : ''}
-          </Button>
-          {!selReq.length && count('requested') > 0 && <span className="text-xs font-semibold text-brand">← 표 왼쪽 칸에 체크하거나, 줄 끝의 [승인]을 누르세요</span>}
-          {filter === 'requested' && !count('requested') && count('done') > 0 && (
-            <button type="button" className="text-xs font-semibold text-brand underline" onClick={() => setFilter('done')}>
-              승인된 의뢰서는 [등록완료 {count('done')}]에 있습니다 →
-            </button>
-          )}
-          <Button
-            variant="ghost"
-            icon={ListChecks}
-            onClick={() => {
-              setFilter('done')
-              setPicked(new Set(data.requests.filter((r) => r.state === 'done' && matches(r, q)).map((r) => r.id)))
-            }}
-          >
-            등록완료 모두 고르기
-          </Button>
-          <Button icon={ClipboardCopy} onClick={() => copyList(selDone, false)} disabled={!selDone.length}>
-            코드등록 ERP 복사{selDone.length ? ` (${selDone.length}건)` : ''}
-          </Button>
-          <Button
-            icon={ClipboardCopy}
-            disabled={!selDone.length}
-            onClick={async () => {
-              const o = defaultPriceOptions(day(new Date().toISOString()))
-              if (await copyText(priceText(selDone, data.settings, o))) toast.success(`${selDone.length}건을 품목단가등록용으로 복사했습니다(적용시작일 ${o.start}). 날짜·화폐를 바꾸려면 [품목단가등록] 탭을 쓰세요.`)
-              else toast.error('클립보드에 넣지 못했습니다.')
-            }}
-          >
-            품목단가 ERP 복사{selDone.length ? ` (${selDone.length}건)` : ''}
-          </Button>
-          <Button
-            variant="ghost"
-            icon={Download}
-            disabled={!selDone.length}
-            onClick={() => {
-              const { text } = erpText(selDone, data.settings)
-              downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)
-            }}
-          >
-            텍스트 파일 받기
-          </Button>
-          <span className="text-xs text-muted">
-            다음 발행 번호: <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b> · ERP 복사는 등록완료(승인된) 의뢰서만
-          </span>
+        <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-ink-2">체크한 것 한꺼번에</span>
+            <Button size="sm" variant="primary" icon={Stamp} loading={busy} onClick={() => approve()} disabled={!selReq.length}>
+              승인{selReq.length ? ` ${selReq.length}건` : ''}
+            </Button>
+            <Button size="sm" icon={ClipboardCopy} onClick={() => copyCode(selDone, false)} disabled={!selDone.length}>
+              코드등록 ERP 복사{selDone.length ? ` ${selDone.length}건` : ''}
+            </Button>
+            <Button size="sm" icon={ClipboardCopy} onClick={() => copyPrice(selDone)} disabled={!selDone.length}>
+              품목단가 ERP 복사{selDone.length ? ` ${selDone.length}건` : ''}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={Download}
+              disabled={!selDone.length}
+              onClick={() => downloadBlob(new Blob([erpText(selDone, data.settings).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
+            >
+              텍스트 파일
+            </Button>
+            <span className="ml-auto text-xs text-muted">
+              다음 발행 번호 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
+            <span className="font-semibold text-ink-2">품목단가 값</span>
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              적용시작일
+              <span className="w-36 shrink-0"><TextInput type="date" value={po.start} onChange={(e) => setOpt('start', e.target.value)} className="h-8 py-0 text-xs" aria-label="품목단가 적용시작일" /></span>
+            </label>
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              적용종료일
+              <span className="w-36 shrink-0"><TextInput type="date" value={po.end} onChange={(e) => setOpt('end', e.target.value)} className="h-8 py-0 text-xs" aria-label="품목단가 적용종료일" /></span>
+            </label>
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              화폐
+              <span className="w-16 shrink-0"><TextInput value={po.currency} onChange={(e) => setOpt('currency', e.target.value.trim())} className="h-8 py-0 text-xs" aria-label="화폐" /></span>
+            </label>
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              단위
+              <span className="w-16 shrink-0"><TextInput value={po.unit} onChange={(e) => setOpt('unit', e.target.value.trim())} className="h-8 py-0 text-xs" aria-label="단위" /></span>
+            </label>
+          </div>
         </div>
       )}
       {!data.requests.length ? (
         <EmptyState icon={FilePlus2} title="아직 의뢰서가 없습니다" className="py-14">
-          [새 의뢰]에서 품번 앞 5자리와 빨간 필수 항목을 채워 등록요청을 보내세요. 발행 담당자가 승인하면 뒤 5자리 일련번호가 나옵니다.
+          [제품코드등록의뢰]에서 품번 앞 5자리와 빨간 필수 항목을 채워 등록요청을 보내세요. 발행 담당자가 승인하면 뒤 5자리 일련번호가 나옵니다.
         </EmptyState>
       ) : (
         <div className="max-h-[70dvh] overflow-auto rounded-xl border border-line bg-surface">
@@ -390,30 +412,53 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                     <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">모두 고르기</span>} />
                   </th>
                 )}
-                {['상태', '품번', '제품명', '소비자가', '출고율(1)', '용도', '자산구분', '등급', '의뢰자', '의뢰일', '문서번호'].map((h) => (
+                <th className="px-2 py-2 font-semibold whitespace-nowrap">상태</th>
+                {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">ERP 복사</th>}
+                {head.map((h) => (
                   <th key={h} className="px-2 py-2 font-semibold whitespace-nowrap">
                     {h}
                   </th>
                 ))}
-                {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">처리</th>}
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className={clsx('border-t border-line/70 hover:bg-paper/60', r.state === 'cancelled' && 'text-faint line-through')}>
+                <tr key={r.id} className={clsx('border-t border-line/70 hover:bg-paper/60', r.state === 'cancelled' && 'text-faint')}>
                   {issuer && (
                     <td className="px-2 py-1.5">
                       <Checkbox checked={picked.has(r.id)} onChange={() => toggle(r.id)} label={<span className="sr-only">{r.name} 고르기</span>} />
                     </td>
                   )}
-                  <td className="px-2 py-1.5">
-                    <Badge tone={TONE[r.state]}>{STATE_LABEL[r.state]}</Badge>
+                  <td className="px-2 py-1 whitespace-nowrap">
+                    {issuer && r.state === 'requested' ? (
+                      <Button size="sm" variant="primary" icon={Stamp} disabled={busy} onClick={() => approve([r])} title="눌러서 승인(번호 발행)">
+                        등록요청중 · 승인
+                      </Button>
+                    ) : (
+                      <Badge tone={TONE[r.state]}>{STATE_LABEL[r.state]}</Badge>
+                    )}
                   </td>
-                  <td className={clsx('num px-2 py-1.5 font-semibold whitespace-nowrap', !r.serial && 'text-muted')}>
+                  {issuer && (
+                    <td className="px-2 py-1 whitespace-nowrap">
+                      {r.state === 'done' ? (
+                        <span className="flex gap-1">
+                          <Button size="sm" variant={done[`code:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`code:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => copyCode([r], false, true)} title="ERP 코드등록 화면에 붙여 넣을 글 복사">
+                            코드등록
+                          </Button>
+                          <Button size="sm" variant={done[`price:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`price:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => copyPrice([r])} title="ERP 품목단가등록 화면에 붙여 넣을 글 복사">
+                            품목단가
+                          </Button>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-faint">{r.state === 'requested' ? '승인 후' : ''}</span>
+                      )}
+                    </td>
+                  )}
+                  <td className={clsx('num px-2 py-1.5 font-semibold whitespace-nowrap', !r.serial && 'text-muted', r.state === 'cancelled' && 'line-through')}>
                     <Hi text={partNo(r)} q={q} />
                   </td>
                   <td className="max-w-72 truncate px-2 py-1.5" title={r.name}>
-                    <button type="button" className="font-semibold text-ink hover:underline" onClick={() => onOpen(r)}>
+                    <button type="button" className={clsx('font-semibold text-ink hover:underline', r.state === 'cancelled' && 'text-faint line-through')} onClick={() => onOpen(r)}>
                       <Hi text={r.name} q={q} />
                     </button>
                   </td>
@@ -425,20 +470,6 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                   <td className="px-2 py-1.5 whitespace-nowrap">{r.createdBy?.name}</td>
                   <td className="num px-2 py-1.5 whitespace-nowrap">{day(r.createdAt)}</td>
                   <td className="num px-2 py-1.5 whitespace-nowrap text-muted">{r.docNo}</td>
-                  {issuer && (
-                    <td className="px-2 py-1">
-                      {r.state === 'requested' && (
-                        <Button size="sm" icon={Stamp} disabled={busy} onClick={() => approve([r])}>
-                          승인
-                        </Button>
-                      )}
-                      {r.state === 'done' && (
-                        <Button size="sm" variant="ghost" icon={ClipboardCopy} onClick={() => copyList([r], false)}>
-                          ERP 복사
-                        </Button>
-                      )}
-                    </td>
-                  )}
                 </tr>
               ))}
             </tbody>
@@ -452,7 +483,6 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           onDone={(rs) => {
             onMerge(rs)
             setBulkOpen(false)
-            setFilter('requested')
           }}
         />
       )}
@@ -734,8 +764,8 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
               <Button
                 icon={ClipboardCopy}
                 onClick={async () => {
-                  const o = defaultPriceOptions(day(new Date().toISOString()))
-                  if (await copyText(priceText([r], data.settings, o))) toast.success(`품목단가등록용으로 복사했습니다(적용시작일 ${o.start}, ${o.currency}). 날짜를 바꾸려면 [품목단가등록] 탭을 쓰세요.`)
+                  const o = loadPriceOptions()
+                  if (await copyText(priceText([r], data.settings, o))) toast.success(`품목단가등록용으로 복사했습니다(적용시작일 ${o.start}, ${o.currency}). 다른 날짜는 [의뢰 목록]의 ‘품목단가 값’에서 고르고 줄의 [품목단가]를 누르세요.`)
                   else toast.error('클립보드에 넣지 못했습니다.')
                 }}
               >
@@ -1194,229 +1224,6 @@ function AdminView() {
           )}
         </Field>
       </section>
-    </div>
-  )
-}
-
-// ── 코드등록 ERP 붙여넣기(등록완료만) ─────────────────
-function ErpView({ data, onOpen }: { data: Data; onOpen: (r: CodeRequest) => void }) {
-  const [q, setQ] = useState('')
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [copied, setCopied] = useState<CodeRequest[] | null>(null)
-  const rows = useMemo(
-    () =>
-      data.requests
-        .filter((r) => r.state === 'done' && r.serial && matches(r, q))
-        .sort((a, b) => b.serial.localeCompare(a.serial)),
-    [data.requests, q],
-  )
-  const sel = rows.filter((r) => picked.has(r.id))
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.id))
-  const copy = async () => {
-    if (!sel.length) return
-    if (await copyText(erpText(sel, data.settings).text)) setCopied(sel)
-    else toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
-  }
-  return (
-    <div className="flex flex-col gap-3">
-      <Callout tone="info">
-        등록완료(승인)된 코드를 ERP <b>코드등록</b> 화면에 붙여 넣을 글로 복사합니다. 복사한 뒤 ERP에서 빈 행의 <b>‘選’ 칸</b>을 누르고 Ctrl+V 하세요. 품목분류는 ERP에서 직접 고르면 됩니다.
-      </Callout>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="relative min-w-56 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-          <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="품번·제품명 일부로 찾기" className="pl-9" aria-label="코드 찾기" />
-        </div>
-        <Button variant="primary" icon={ClipboardCopy} disabled={!sel.length} onClick={copy}>
-          코드등록 ERP 복사{sel.length ? ` (${sel.length}건)` : ''}
-        </Button>
-        <Button
-          variant="ghost"
-          icon={Download}
-          disabled={!sel.length}
-          onClick={() => downloadBlob(new Blob([erpText(sel, data.settings).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
-        >
-          텍스트 파일 받기
-        </Button>
-      </div>
-      {!rows.length ? (
-        <EmptyState icon={ClipboardCopy} title="등록완료된 코드가 없습니다" className="py-12">
-          의뢰 목록에서 등록요청을 승인하면 여기에 나옵니다.
-        </EmptyState>
-      ) : (
-        <div className="max-h-[65dvh] overflow-auto rounded-xl border border-line bg-surface">
-          <table className="w-max min-w-full text-sm">
-            <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
-              <tr>
-                <th className="px-2 py-2">
-                  <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">코드 모두 고르기</span>} />
-                </th>
-                {['품번', '품명', '규격(바코드)', '용도', '자산구분', '등급', '의뢰자', '승인일'].map((h) => (
-                  <th key={h} className="px-2 py-2 font-semibold whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-t border-line/70 hover:bg-paper/60">
-                  <td className="px-2 py-1.5">
-                    <Checkbox
-                      checked={picked.has(r.id)}
-                      onChange={() =>
-                        setPicked((p) => {
-                          const n = new Set(p)
-                          if (n.has(r.id)) n.delete(r.id)
-                          else n.add(r.id)
-                          return n
-                        })
-                      }
-                      label={<span className="sr-only">{r.name} 고르기</span>}
-                    />
-                  </td>
-                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">{partNo(r)}</td>
-                  <td className="max-w-80 truncate px-2 py-1.5" title={r.name}>
-                    <button type="button" className="font-semibold text-ink hover:underline" onClick={() => onOpen(r)}>
-                      {r.name}
-                    </button>
-                  </td>
-                  <td className="num px-2 py-1.5 whitespace-nowrap">{barcodeOf(r, data.settings)}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('usage', r.usage)}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('asset', r.asset)}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('grade', r.grade)}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap">{r.createdBy?.name}</td>
-                  <td className="num px-2 py-1.5 whitespace-nowrap">{day(r.updatedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {copied && <CopiedDialog list={copied} approved={false} data={data} onClose={() => setCopied(null)} />}
-    </div>
-  )
-}
-
-// ── 품목단가등록(발행 담당자) ─────────────────────────
-/** 승인된 의뢰서의 단가(소비자가·출고율·대리점가·출고율2)를 ERP 품목단가등록 그리드에 붙여 넣을 모양으로 */
-function PriceView({ data, onOpen }: { data: Data; onOpen: (r: CodeRequest) => void }) {
-  const [o, setO] = useState<PriceOptions>(() => {
-    const base = defaultPriceOptions(day(new Date().toISOString()))
-    try {
-      const saved = JSON.parse(localStorage.getItem('codereg.price') ?? 'null') as Partial<PriceOptions> | null
-      return { ...base, currency: saved?.currency || base.currency, unit: saved?.unit || base.unit }
-    } catch {
-      return base
-    }
-  })
-  const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
-    setO((p) => {
-      const n = { ...p, [k]: v }
-      try {
-        localStorage.setItem('codereg.price', JSON.stringify({ currency: n.currency, unit: n.unit }))
-      } catch {
-        // 저장 못 해도 화면은 그대로
-      }
-      return n
-    })
-  const [q, setQ] = useState('')
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const rows = useMemo(
-    () =>
-      data.requests
-        .filter((r) => r.state === 'done' && r.serial && matches(r, q))
-        .sort((a, b) => b.serial.localeCompare(a.serial)),
-    [data.requests, q],
-  )
-  const sel = rows.filter((r) => picked.has(r.id))
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.id))
-  const copy = async () => {
-    if (!sel.length) return
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(o.start)) return toast.warn('적용시작일을 골라 주세요.')
-    if (await copyText(priceText(sel, data.settings, o))) toast.success(`${sel.length}건을 품목단가등록용으로 복사했습니다. ERP 품목단가등록 화면에서 빈 행의 ‘품명’ 칸을 누르고 Ctrl+V 하세요.`)
-    else toast.error('클립보드에 넣지 못했습니다.')
-  }
-  return (
-    <div className="flex flex-col gap-3">
-      <Callout tone="info">
-        등록완료(승인)된 코드의 의뢰 내용(제품명·소비자가·출고율(1)·출고가(1)·실출고율(2))을 불러옵니다. 품번은 <b>앞 5자리-뒤 5자리</b>, 규격은 <b>8801237 + 일련번호 + 검사 숫자</b>(EAN-13)로 자동으로 채웁니다. 단가를 고치려면 의뢰서를 열어 [고치기]를 쓰세요.
-      </Callout>
-      <section className="grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-4">
-        <Field label={<span className="text-danger">적용시작일 *</span>}>{(id) => <TextInput id={id} type="date" value={o.start} onChange={(e) => setOpt('start', e.target.value)} />}</Field>
-        <Field label="적용종료일" hint="기본 9999-12-31(비우면 빈칸)">
-          {(id) => <TextInput id={id} type="date" value={o.end} onChange={(e) => setOpt('end', e.target.value)} />}
-        </Field>
-        <Field label={<span className="text-danger">화폐 *</span>}>{(id) => <TextInput id={id} value={o.currency} onChange={(e) => setOpt('currency', e.target.value.trim())} />}</Field>
-        <Field label={<span className="text-danger">단위 *</span>}>{(id) => <TextInput id={id} value={o.unit} onChange={(e) => setOpt('unit', e.target.value.trim())} />}</Field>
-      </section>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="relative min-w-56 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-          <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="품번·제품명 일부로 찾기" className="pl-9" aria-label="단가 찾기" />
-        </div>
-        <Button variant="primary" icon={ClipboardCopy} disabled={!sel.length} onClick={copy}>
-          품목단가 ERP 복사{sel.length ? ` (${sel.length}건)` : ''}
-        </Button>
-      </div>
-      {!rows.length ? (
-        <EmptyState icon={CalendarDays} title="등록완료된 코드가 없습니다" className="py-12">
-          의뢰 목록에서 등록요청을 승인하면 여기에 나옵니다.
-        </EmptyState>
-      ) : (
-        <div className="max-h-[65dvh] overflow-auto rounded-xl border border-line bg-surface">
-          <table className="w-max min-w-full text-sm">
-            <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
-              <tr>
-                <th className="px-2 py-2">
-                  <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">단가 모두 고르기</span>} />
-                </th>
-                {['품명', '품번', '규격', '단위', '적용시작일', '화폐', '소비자가', '출고율', '대리점가', '출고율2'].map((h) => (
-                  <th key={h} className={clsx('px-2 py-2 font-semibold whitespace-nowrap', ['소비자가', '출고율', '대리점가', '출고율2'].includes(h) && 'text-right')}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-t border-line/70 hover:bg-paper/60">
-                  <td className="px-2 py-1.5">
-                    <Checkbox
-                      checked={picked.has(r.id)}
-                      onChange={() =>
-                        setPicked((p) => {
-                          const n = new Set(p)
-                          if (n.has(r.id)) n.delete(r.id)
-                          else n.add(r.id)
-                          return n
-                        })
-                      }
-                      label={<span className="sr-only">{r.name} 고르기</span>}
-                    />
-                  </td>
-                  <td className="max-w-72 truncate px-2 py-1.5" title={r.name}>
-                    <button type="button" className="font-semibold text-ink hover:underline" onClick={() => onOpen(r)}>
-                      <Hi text={r.name} q={q} />
-                    </button>
-                  </td>
-                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">
-                    <Hi text={partNo(r)} q={q} />
-                  </td>
-                  <td className="num px-2 py-1.5 whitespace-nowrap">{barcodeOf(r, data.settings)}</td>
-                  <td className="px-2 py-1.5">{o.unit}</td>
-                  <td className="num px-2 py-1.5 whitespace-nowrap">{o.start}</td>
-                  <td className="px-2 py-1.5">{o.currency}</td>
-                  <td className="num px-2 py-1.5 text-right">{fmt(r.price)}</td>
-                  <td className="num px-2 py-1.5 text-right">{r.outRate1 ?? ''}</td>
-                  <td className="num px-2 py-1.5 text-right">{fmt(r.outPrice1)}</td>
-                  <td className="num px-2 py-1.5 text-right">{r.realRate2 ?? ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   )
 }
