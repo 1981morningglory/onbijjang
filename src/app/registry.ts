@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
-import { Barcode, Blend, Calculator, Camera, Carrot, Clapperboard, ClipboardCheck, ClipboardList, Crop, Download, Eraser, FilePenLine, FileText, Files, Film, Gavel, Gift, ListChecks, Grid3x3, Image as ImageIcon, Images, LayoutTemplate, Megaphone, MonitorPlay, NotebookPen, Package, PenLine, QrCode, ReceiptText, Rocket, Scale, Scissors, ShoppingBag, ShoppingCart, Signature, Sparkles, Store, Tags, Trophy, type LucideIcon } from 'lucide-react'
+import { Barcode, Blend, Landmark, Calculator, Camera, Carrot, Clapperboard, ClipboardCheck, ClipboardList, Crop, Download, Eraser, FilePenLine, FileText, Files, Film, Gavel, Gift, ListChecks, Grid3x3, Image as ImageIcon, Images, LayoutTemplate, Megaphone, MonitorPlay, NotebookPen, Package, PenLine, QrCode, ReceiptText, Rocket, Scale, Scissors, ShoppingBag, ShoppingCart, Signature, Sparkles, Store, Tags, Trophy, type LucideIcon } from 'lucide-react'
 
 export type GroupId = 'image' | 'video' | 'doc' | 'fees' | 'sns' | 'life'
 
@@ -187,6 +187,13 @@ export const TOOLS: ToolDef[] = [
     keywords: ['발주', '발주서', '발주요청', '발주요청서', '입고요청', '디자인연구소', '생산기획', '출고율', '출고가', '바코드', '온비'],
     icon: ClipboardCheck, art: 'poreq', local: false, wide: true, roles: ['member', 'staff', 'admin'],
     component: lazy(() => import('@/tools/poreq')),
+  },
+  {
+    id: 'office', group: 'doc', title: '사무업무(온비팀 전용)',
+    summary: '자금수지계획',
+    keywords: ['사무', '사무업무', '자금수지', '자금수지계획', '수금', '지출', '계획서', '정산', '일반매입계정', '공제금액계정', '상계', '대사', '쿠팡', '로켓배송', '온비'],
+    icon: Landmark, art: 'office', local: false, wide: true, roles: ['member', 'staff', 'admin'],
+    component: lazy(() => import('@/tools/office')),
   },
   {
     id: 'quote', group: 'doc', title: '견적서·거래명세서',
