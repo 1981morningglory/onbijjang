@@ -260,10 +260,12 @@ export function priceRow(r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>, 
   }
   return PRICE_COLS.map((c) => v[c])
 }
-/** 여러 장 → 품목단가 그리드에 붙여 넣을 글(번호가 나온 것만) */
+/** 여러 장 → 품목단가 그리드에 붙여 넣을 글(번호가 나온 것만).
+ *  ERP 복사본처럼 맨 앞에 행 번호 자리(빈 칸)를 둔다 — 없으면 한 칸씩 왼쪽으로 밀려 들어간다.
+ *  출고율2 뒤의 숨은 칸(등록자·수정자 등)은 ERP가 저장할 때 채우므로 보내지 않는다. */
 export function priceText(list: CodeRequest[], s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions) {
   return list
     .filter((r) => r.serial)
-    .map((r) => priceRow(r, s, o).map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t'))
+    .map((r) => ['', ...priceRow(r, s, o)].map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t'))
     .join('\r\n') + '\r\n'
 }

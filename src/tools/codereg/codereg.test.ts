@@ -116,5 +116,9 @@ describe('품목단가등록', () => {
     expect(cells).toEqual(['시험 노트', '10400-22890', '8801237228906', 'EA', '2026-12-04', 'KRW', '9999-12-31', '1,000.00', '50.00', '500.00', '48.00'])
     expect(barcodeOf(req({ serial: '', state: 'requested' }), {})).toBe('')
     expect(priceText([req(), req({ serial: '', state: 'requested' })], {}, o).split('\r\n').filter(Boolean).length).toBe(1)
+    // ERP 복사본처럼 맨 앞 행 번호 자리(빈 칸) + 11칸
+    const line = priceText([req({ serial: '22890', prefix: '10400' })], {}, o).split('\r\n')[0].split('\t')
+    expect(line[0]).toBe('')
+    expect(line.slice(1)).toEqual(cells)
   })
 })
