@@ -41,7 +41,7 @@ export interface CodeRequestInput {
   devManager: string
   erp: ErpExtra
 }
-export type CodeState = 'issued' | 'done' | 'cancelled'
+export type CodeState = 'requested' | 'done' | 'cancelled'
 export interface Person {
   id: string | null
   name: string
@@ -49,6 +49,7 @@ export interface Person {
 export interface CodeRequest extends CodeRequestInput {
   id: string
   docNo: string
+  /** 품번 뒤 5자리 — 발행 담당자가 승인할 때 나온다(그 전에는 빈 글자) */
   serial: string
   state: CodeState
   createdAt: string
@@ -58,18 +59,25 @@ export interface CodeRequest extends CodeRequestInput {
   stateAt?: string
   stateBy?: Person
 }
+/** 의뢰자에게는 upcoming·classes(이름만)·peopleNames 만, 발행 담당자에게는 나머지도 */
 export interface CodeSettings {
-  nextSerial: number | null
   upcoming: number | null
-  barcodePrefix: string
-  people: Record<string, string>
   classes: Record<string, { codes: string[]; names: string[] }>
-  usedCount: number
-  maxUsed: number
-  maxIssued: number
+  peopleNames: string[]
+  nextSerial?: number | null
+  barcodePrefix?: string
+  people?: Record<string, string>
+  usedCount?: number
+  maxUsed?: number
+  maxIssued?: number
+}
+export interface ErpSettings {
+  barcodePrefix?: string
+  people?: Record<string, string>
+  classes: Record<string, { codes: string[]; names: string[] }>
 }
 
-export const STATE_LABEL: Record<CodeState, string> = { issued: 'ERP 대기', done: 'ERP 등록완료', cancelled: '취소' }
+export const STATE_LABEL: Record<CodeState, string> = { requested: '등록요청중', done: '등록완료', cancelled: '반려·취소' }
 
 export function blankRequest(): CodeRequestInput {
   return {
@@ -106,7 +114,7 @@ export function inputOf(r: CodeRequest | CodeRequestInput): CodeRequestInput {
 }
 
 export const labelOf = (key: OptionKey, code: string) => (key === 'grade' && code === NO_GRADE ? '선택안함' : (OPTIONS[key].find(([, c]) => c === code)?.[0] ?? ''))
-export const partNo = (r: { prefix: string; serial: string }) => `${r.prefix}-${r.serial}`
+export const partNo = (r: { prefix: string; serial: string }) => `${r.prefix}-${r.serial || '·····'}`
 /** 출고가 = 소비자가 × 출고율 */
 export const calcOutPrice = (price: number | null, rate: number | null) => (price != null && rate != null ? Math.round((price * rate) / 100) : null)
 
@@ -116,7 +124,7 @@ export function ean13(body12: string): string {
   const sum = [...body12].reduce((s, d, i) => s + Number(d) * (i % 2 ? 3 : 1), 0)
   return body12 + ((10 - (sum % 10)) % 10)
 }
-export const barcodeOf = (r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix'>) => r.erp.barcode || (s.barcodePrefix ? ean13(s.barcodePrefix + r.serial) : '')
+export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) => r.erp.barcode || (s.barcodePrefix && r.serial ? ean13(s.barcodePrefix + r.serial) : '')
 
 // ── ERP 136칸 ─────────────────────────────────────────
 const SP50 = ' '.repeat(50)
@@ -161,7 +169,7 @@ export interface ErpRow {
   warnings: string[]
 }
 /** 의뢰서 한 장 → ERP 그리드 한 줄(137칸이 아니라 행 번호 자리 포함 136칸) */
-export function erpRow(r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix' | 'people' | 'classes'>): ErpRow {
+export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
   const warnings: string[] = []
   const v: Partial<Record<ErpCol, string>> = { ...DEFAULTS }
   v.관리사업장 = comboOf('site', r.erp.site)
@@ -186,14 +194,14 @@ export function erpRow(r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix' | '
   if (r.plasticG != null) v.플라스틱무게 = n(r.plasticG, 3)
   v.용도 = comboOf('usage', r.usage)
   const cls = s.classes[r.prefix]
-  if (cls) {
+  if (cls?.codes.length === 3) {
     ;[v.품목분류1Cd, v.품목분류2Cd, v.품목분류3Cd] = cls.codes
     ;[v.품목분류1, v.품목분류2, v.품목분류3] = cls.names
   } else warnings.push(`품번 앞자리 ${r.prefix}의 품목분류를 아직 모릅니다(ERP에서 직접 골라 주세요).`)
   for (const [nameCol, idCol, name] of [['개발담당자', '개발담당자코드', r.devManager], ['영업담당자', '영업담당자코드', r.salesManager], ['생산담당자', '생산담당자코드', r.prodManager]] as const) {
     if (!name) continue
     v[nameCol] = name
-    const id = s.people[name]
+    const id = s.people?.[name]
     if (id) v[idCol] = id
     else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
   }
@@ -201,9 +209,9 @@ export function erpRow(r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix' | '
   return { cells: ERP_COLS.map((c) => v[c] ?? ''), warnings }
 }
 
-/** 여러 장 → 클립보드에 넣을 글(줄 끝 CRLF) */
-export function erpText(list: CodeRequest[], s: Pick<CodeSettings, 'barcodePrefix' | 'people' | 'classes'>) {
-  const rows = list.map((r) => ({ r, ...erpRow(r, s) }))
+/** 여러 장 → 클립보드에 넣을 글(줄 끝 CRLF). 번호가 나온(승인된) 것만 */
+export function erpText(list: CodeRequest[], s: ErpSettings) {
+  const rows = list.filter((r) => r.serial).map((r) => ({ r, ...erpRow(r, s) }))
   return {
     text: rows.map((x) => x.cells.map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')).join('\r\n') + '\r\n',
     warnings: rows.flatMap((x) => x.warnings.map((w) => `${partNo(x.r)} ${x.r.name}: ${w}`)),

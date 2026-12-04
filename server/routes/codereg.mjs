@@ -1,22 +1,40 @@
-// 코드등록 — 제품코드등록의뢰. 담당자가 의뢰하면 서버가 품번 뒤 5자리(아트번호)를 겹치지 않게 발행한다.
-// - 의뢰·보기: 이 앱을 쓸 수 있는 사람(기본 직원등급 이상, 관리자 메뉴 설정·계정별 허용/차단을 따른다)
-// - 고치기·취소: 의뢰한 사람 또는 스탭 이상 / ERP 등록완료 표시·설정: 스탭 이상
-// - 일련번호는 한 번 발행하면 취소해도 다시 쓰지 않는다. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 건너뛴다.
-// - 저장: 데이터 폴더 codereg/requests.json, codereg/settings.json
+// 코드등록 — 제품코드등록의뢰.
+// 권한은 온비짱 등급과 따로 둔다.
+// - 의뢰자: 이 앱을 쓸 수 있는 사람(기본 직원등급 이상). 요청만 할 수 있고, 요청한 뒤에는 고칠 수 없다(발행 담당자에게 연락).
+// - 발행 담당자: 관리자가 지정한 계정 + 코드등록 전용 비밀번호로 입장한 사람. 이 앱 안에서만 관리자 역할(승인·고치기·반려·설정).
+// - 관리자(온비짱): 발행 담당자 계정과 전용 비밀번호만 정한다(승인하려면 자기도 담당자로 지정하고 입장해야 함).
+// 상태: requested(등록요청중) → done(등록완료: 승인 때 품번 뒤 5자리 발행) / cancelled(반려·취소).
+// 일련번호는 서버가 한 줄로 세워 발행하고, 취소해도 다시 쓰지 않는다. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 건너뛴다.
+// 저장: 데이터 폴더 codereg/requests.json, codereg/settings.json, codereg/secret
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { cleanRequest, parseErpText } from '../lib/codereg.mjs'
 
 const MAX_SERIAL = 99999
+const COOKIE = 'ob_codereg'
+const UNLOCK_TTL = 12 * 3600e3
+const TRIES = 5
+const TRY_WINDOW = 10 * 60e3
 
 export default async function coderegRoutes(app, ctx) {
-  const { requireTool, isStaff, currentUser, DATA_DIR } = ctx
+  const { requireTool, isAdmin, currentUser, listUsers, DATA_DIR } = ctx
   const requireCode = requireTool('codereg', ['member', 'staff', 'admin'], '코드등록을 쓸 권한이 없습니다. 관리자에게 허용을 요청해 주세요.')
   const DIR = path.join(DATA_DIR, 'codereg')
   const FILE = path.join(DIR, 'requests.json')
   const SFILE = path.join(DIR, 'settings.json')
   await fsp.mkdir(DIR, { recursive: true })
+  const SECRET = (() => {
+    const f = path.join(DIR, 'secret')
+    try {
+      return fs.readFileSync(f, 'utf8').trim()
+    } catch {
+      const s = crypto.randomBytes(32).toString('hex')
+      fs.writeFileSync(f, s, 'utf8')
+      return s
+    }
+  })()
 
   const readJson = async (f, fb) => {
     try {
@@ -27,7 +45,9 @@ export default async function coderegRoutes(app, ctx) {
   }
   let list = await readJson(FILE, [])
   if (!Array.isArray(list)) list = []
-  const blankSettings = () => ({ nextSerial: null, barcodePrefix: '', people: {}, classes: {}, used: [] })
+  // 예전 상태(issued)는 등록요청중으로
+  list = list.map((r) => (r.state === 'issued' ? { ...r, state: 'requested' } : r))
+  const blankSettings = () => ({ nextSerial: null, barcodePrefix: '', people: {}, classes: {}, used: [], issuers: [], pass: null })
   let settings = { ...blankSettings(), ...(await readJson(SFILE, {})) }
 
   let chain = Promise.resolve()
@@ -44,82 +64,152 @@ export default async function coderegRoutes(app, ctx) {
   }
   const who = (req) => {
     const u = currentUser?.(req)
-    return { id: u?.id ?? null, name: u?.name ?? '관리자' }
+    return { id: u?.id ?? null, name: u?.name || u?.username || '관리자' }
   }
-  const ID_RE = /^[a-f0-9]{16}$/
-  const mine = (req, r) => r.createdBy?.id && r.createdBy.id === currentUser?.(req)?.id
-  const issuedSerials = () => list.map((r) => Number(r.serial)).filter(Number.isFinite)
+
+  // ── 발행 담당자 입장(전용 비밀번호) ──────────────────────
+  const sign = (body) => crypto.createHmac('sha256', SECRET).update(body).digest('base64url')
+  const readCookie = (req) => {
+    for (const part of String(req.headers.cookie ?? '').split(';')) {
+      const [k, ...v] = part.trim().split('=')
+      if (k === COOKIE) return decodeURIComponent(v.join('='))
+    }
+    return null
+  }
+  const flags = (req) => `Path=/api/codereg; HttpOnly; SameSite=Strict${req.secure ? '; Secure' : ''}`
+  const isIssuerAccount = (req) => {
+    const u = currentUser?.(req)
+    return !!u && settings.issuers.includes(u.id)
+  }
+  /** 지정된 계정이고, 지금 비밀번호로 입장해 있는가(비밀번호를 바꾸면 모두 다시 입장) */
+  const isIssuer = (req) => {
+    if (!isIssuerAccount(req) || !settings.pass) return false
+    const raw = readCookie(req)
+    if (!raw) return false
+    const [body, mac] = raw.split('.')
+    if (!body || !mac) return false
+    const expect = sign(body)
+    if (mac.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expect))) return false
+    try {
+      const { u, v, e } = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
+      return u === currentUser(req).id && v === settings.pass.v && typeof e === 'number' && e > Date.now()
+    } catch {
+      return false
+    }
+  }
+  const requireIssuer = (req, res, next) => (isIssuer(req) ? next() : res.status(403).json({ error: '코드발행 담당자만 할 수 있습니다. [발행 담당자 입장]에서 전용 비밀번호를 넣어 주세요.' }))
+  const hashPass = (code, salt) => crypto.scryptSync(code, salt, 64).toString('hex')
+
+  const issuedSerials = () => list.map((r) => Number(r.serial)).filter((n) => Number.isFinite(n) && n > 0)
   const usedSet = () => new Set([...issuedSerials(), ...settings.used])
   const maxOf = (a) => a.reduce((m, n) => (n > m ? n : m), 0)
   /** 다음에 발행될 번호(이미 쓴 번호는 건너뜀) */
-  const peekSerial = () => {
+  const peekSerial = (used = usedSet()) => {
     if (!settings.nextSerial) return null
-    const used = usedSet()
     let n = settings.nextSerial
     while (used.has(n)) n++
     return n <= MAX_SERIAL ? n : null
   }
   const kst = () => new Date(Date.now() + 9 * 3600e3).toISOString()
-  const view = (req) => ({
-    requests: list,
-    settings: { nextSerial: settings.nextSerial, upcoming: peekSerial(), barcodePrefix: settings.barcodePrefix, people: settings.people, classes: settings.classes, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()) },
-    me: { ...who(req), staff: isStaff(req) },
-  })
+  const view = (req) => {
+    const issuer = isIssuer(req)
+    const names = Object.keys(settings.people)
+    return {
+      requests: list,
+      settings: {
+        upcoming: peekSerial(),
+        classes: Object.fromEntries(Object.entries(settings.classes).map(([k, c]) => [k, issuer ? c : { codes: [], names: c.names }])),
+        peopleNames: names,
+        ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()) } : {}),
+      },
+      me: { ...who(req), admin: isAdmin(req), issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass },
+    }
+  }
 
   app.get('/api/codereg', requireCode, (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.json(view(req))
   })
 
-  // 의뢰 = 발행. 필수 항목이 다 있어야 번호가 나온다.
+  const tries = new Map()
+  app.post('/api/codereg/unlock', requireCode, async (req, res) => {
+    if (!isIssuerAccount(req)) return res.status(403).json({ error: '코드발행 담당자로 지정된 계정이 아닙니다. 관리자에게 문의해 주세요.' })
+    if (!settings.pass) return res.status(400).json({ error: '아직 전용 비밀번호가 정해지지 않았습니다. 관리자에게 문의해 주세요.' })
+    const uid = currentUser(req).id
+    const t = (tries.get(uid) ?? []).filter((at) => at > Date.now() - TRY_WINDOW)
+    if (t.length >= TRIES) return res.status(429).json({ error: '비밀번호를 여러 번 틀렸습니다. 10분 뒤에 다시 해 주세요.' })
+    const code = String(req.body?.code ?? '')
+    const a = Buffer.from(hashPass(code, settings.pass.salt), 'hex')
+    const b = Buffer.from(settings.pass.hash, 'hex')
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      tries.set(uid, [...t, Date.now()])
+      return res.status(401).json({ error: `비밀번호가 맞지 않습니다(${TRIES - t.length - 1}번 남음).` })
+    }
+    tries.delete(uid)
+    const body = Buffer.from(JSON.stringify({ u: uid, v: settings.pass.v, e: Date.now() + UNLOCK_TTL })).toString('base64url')
+    res.setHeader('Set-Cookie', `${COOKIE}=${body}.${sign(body)}; ${flags(req)}; Max-Age=${UNLOCK_TTL / 1000}`)
+    // 방금 넣은 쿠키는 이 요청에 없으므로 담당자 화면을 직접 만들어 보낸다
+    req.headers.cookie = `${req.headers.cookie ?? ''}; ${COOKIE}=${body}.${sign(body)}`
+    res.json(view(req))
+  })
+  app.post('/api/codereg/lock', requireCode, (req, res) => {
+    res.setHeader('Set-Cookie', `${COOKIE}=; ${flags(req)}; Max-Age=0`)
+    req.headers.cookie = ''
+    res.json({ ok: true })
+  })
+
+  // ── 관리자: 발행 담당자 계정·전용 비밀번호 ────────────────
+  const requireAdminHere = (req, res, next) => (isAdmin(req) ? next() : res.status(403).json({ error: '관리자만 정할 수 있습니다.' }))
+  app.get('/api/codereg/admin', requireCode, requireAdminHere, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ users: (listUsers?.() ?? []).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role })), issuers: settings.issuers, hasPass: !!settings.pass, passAt: settings.pass?.at ?? null })
+  })
+  app.put('/api/codereg/admin', requireCode, requireAdminHere, async (req, res) => {
+    const known = new Set((listUsers?.() ?? []).map((u) => u.id))
+    const b = req.body ?? {}
+    if (b.passcode !== undefined) {
+      const code = String(b.passcode ?? '')
+      if (code.length < 4 || code.length > 64) return res.status(400).json({ error: '전용 비밀번호는 4~64자로 정해 주세요.' })
+    }
+    await serial(async () => {
+      if (Array.isArray(b.issuers)) settings.issuers = [...new Set(b.issuers.filter((id) => typeof id === 'string' && known.has(id)))].slice(0, 50)
+      if (b.passcode !== undefined) {
+        const salt = crypto.randomBytes(16).toString('hex')
+        settings.pass = { salt, hash: hashPass(String(b.passcode), salt), v: (settings.pass?.v ?? 0) + 1, at: new Date().toISOString() }
+      }
+      await write(SFILE, settings)
+    })
+    res.json({ issuers: settings.issuers, hasPass: !!settings.pass, passAt: settings.pass?.at ?? null })
+  })
+
+  // ── 의뢰(요청) — 번호는 담당자가 승인할 때 나온다 ─────────────
   app.post('/api/codereg', requireCode, async (req, res) => {
     const { request, error } = cleanRequest(req.body?.request)
     if (error) return res.status(400).json({ error })
     let made = null
-    let fail = null
     await serial(async () => {
-      const n = peekSerial()
-      if (!n) {
-        fail = settings.nextSerial ? '발행할 수 있는 일련번호가 없습니다(99999 초과). 관리자에게 알려 주세요.' : '아직 시작 일련번호가 정해지지 않았습니다. 스탭 이상이 설정 탭에서 다음 일련번호를 정해야 발행할 수 있습니다.'
-        return
-      }
-      const now = kst()
-      const day = now.slice(2, 10).replace(/-/g, '')
+      const day = kst().slice(2, 10).replace(/-/g, '')
       const seq = list.filter((r) => r.docNo?.includes(`-${day}-`)).length + 1
       const at = new Date().toISOString()
-      made = {
-        id: crypto.randomBytes(8).toString('hex'),
-        docNo: `제품등록의뢰-${day}-${String(seq).padStart(3, '0')}`,
-        serial: String(n).padStart(5, '0'),
-        state: 'issued',
-        ...request,
-        createdAt: at,
-        updatedAt: at,
-        createdBy: who(req),
-        updatedBy: who(req),
-      }
+      made = { id: crypto.randomBytes(8).toString('hex'), docNo: `제품등록의뢰-${day}-${String(seq).padStart(3, '0')}`, serial: '', state: 'requested', ...request, createdAt: at, updatedAt: at, createdBy: who(req), updatedBy: who(req) }
       list.push(made)
-      settings.nextSerial = n + 1
       await write(FILE, list)
-      await write(SFILE, settings)
     })
-    if (fail) return res.status(409).json({ error: fail })
     res.json({ request: made })
   })
 
-  app.put('/api/codereg/item/:id', requireCode, async (req, res) => {
+  const ID_RE = /^[a-f0-9]{16}$/
+  // 고치기: 발행 담당자만(의뢰자는 담당자에게 연락)
+  app.put('/api/codereg/item/:id', requireCode, requireIssuer, async (req, res) => {
     const id = String(req.params.id)
-    const r = ID_RE.test(id) && list.find((x) => x.id === id)
-    if (!r) return res.status(404).json({ error: '의뢰서를 찾지 못했습니다.' })
-    if (!isStaff(req) && !mine(req, r)) return res.status(403).json({ error: '의뢰한 사람이나 스탭 이상만 고칠 수 있습니다.' })
-    if (r.state === 'done' && !isStaff(req)) return res.status(403).json({ error: 'ERP 등록이 끝난 의뢰서는 스탭 이상만 고칠 수 있습니다.' })
+    if (!ID_RE.test(id) || !list.some((x) => x.id === id)) return res.status(404).json({ error: '의뢰서를 찾지 못했습니다.' })
     const { request, error } = cleanRequest(req.body?.request)
     if (error) return res.status(400).json({ error })
     let out = null
     await serial(async () => {
       const i = list.findIndex((x) => x.id === id)
       if (i < 0) return
-      // 문서번호·일련번호·상태·만든 사람은 그대로
+      // 문서번호·일련번호·상태·의뢰자는 그대로
       out = { ...list[i], ...request, updatedAt: new Date().toISOString(), updatedBy: who(req) }
       list[i] = out
       await write(FILE, list)
@@ -128,30 +218,51 @@ export default async function coderegRoutes(app, ctx) {
     res.json({ request: out })
   })
 
-  // 상태: issued(ERP 대기) · done(ERP 등록완료) · cancelled(취소 — 번호는 다시 쓰지 않음)
-  app.patch('/api/codereg/state', requireCode, async (req, res) => {
+  // 승인(done: 번호가 없으면 이때 발행) · 승인 취소(requested: 번호는 그대로) · 반려(cancelled)
+  app.patch('/api/codereg/state', requireCode, requireIssuer, async (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x) => typeof x === 'string' && ID_RE.test(x)).slice(0, 500) : []
     const state = req.body?.state
-    if (!['issued', 'done', 'cancelled'].includes(state) || !ids.length) return res.status(400).json({ error: '바꿀 의뢰서와 상태를 골라 주세요.' })
-    const targets = list.filter((r) => ids.includes(r.id))
-    if (!targets.length) return res.status(404).json({ error: '의뢰서를 찾지 못했습니다.' })
-    if (!isStaff(req)) {
-      // 직원은 자기 의뢰서를 취소하거나 되살리는 것만
-      if (state === 'done' || targets.some((r) => !mine(req, r) || r.state === 'done')) return res.status(403).json({ error: 'ERP 등록완료 표시는 스탭 이상만 할 수 있습니다.' })
-    }
-    const at = new Date().toISOString()
-    const by = who(req)
+    if (!['requested', 'done', 'cancelled'].includes(state) || !ids.length) return res.status(400).json({ error: '바꿀 의뢰서와 상태를 골라 주세요.' })
+    let fail = null
+    let out = []
     await serial(async () => {
-      list = list.map((r) => (ids.includes(r.id) ? { ...r, state, stateAt: at, stateBy: by } : r))
+      const at = new Date().toISOString()
+      const by = who(req)
+      const targets = list.filter((r) => ids.includes(r.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      if (!targets.length) {
+        fail = [404, '의뢰서를 찾지 못했습니다.']
+        return
+      }
+      const need = state === 'done' ? targets.filter((r) => !r.serial).length : 0
+      const used = usedSet()
+      const fresh = []
+      for (let k = 0; k < need; k++) {
+        const n = peekSerial(used)
+        if (!n) {
+          fail = [409, settings.nextSerial ? '발행할 수 있는 일련번호가 없습니다(99999 초과).' : '아직 다음 일련번호가 정해지지 않았습니다. [설정]에서 먼저 정해 주세요.']
+          return
+        }
+        used.add(n)
+        fresh.push(n)
+        settings.nextSerial = n + 1
+      }
+      const map = new Map()
+      for (const r of targets) {
+        const next = { ...r, state, stateAt: at, stateBy: by }
+        if (state === 'done' && !r.serial) next.serial = String(fresh.shift()).padStart(5, '0')
+        map.set(r.id, next)
+      }
+      list = list.map((r) => map.get(r.id) ?? r)
+      out = [...map.values()]
       await write(FILE, list)
+      if (need) await write(SFILE, settings)
     })
-    res.json({ requests: list.filter((r) => ids.includes(r.id)) })
+    if (fail) return res.status(fail[0]).json({ error: fail[1] })
+    res.json({ requests: out, upcoming: peekSerial() })
   })
 
-  // ── 설정(스탭 이상) ───────────────────────────────────
-  const requireStaffHere = (req, res, next) => (isStaff(req) ? next() : res.status(403).json({ error: '설정은 스탭 이상만 바꿀 수 있습니다.' }))
-
-  app.put('/api/codereg/settings', requireCode, requireStaffHere, async (req, res) => {
+  // ── 설정(발행 담당자) ─────────────────────────────────
+  app.put('/api/codereg/settings', requireCode, requireIssuer, async (req, res) => {
     const b = req.body ?? {}
     let fail = null
     await serial(async () => {
@@ -193,7 +304,7 @@ export default async function coderegRoutes(app, ctx) {
   })
 
   // ERP 그리드에서 복사한 글을 붙여 넣으면 쓴 번호·품목분류·담당자 사번을 배운다
-  app.post('/api/codereg/learn', requireCode, requireStaffHere, async (req, res) => {
+  app.post('/api/codereg/learn', requireCode, requireIssuer, async (req, res) => {
     const text = String(req.body?.text ?? '')
     if (text.length > 20_000_000) return res.status(400).json({ error: '붙여 넣은 글이 너무 큽니다. 나눠서 넣어 주세요.' })
     const got = parseErpText(text)

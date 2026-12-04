@@ -197,7 +197,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     id: 'codereg', group: 'doc', title: '코드등록',
-    summary: '제품코드등록의뢰 — 필수 항목을 채우면 품번 뒤 5자리(아트번호)를 겹치지 않게 발행하고, ERP 코드등록 화면에 그대로 붙여 넣기',
+    summary: '제품코드등록의뢰 — 필수 항목을 채워 등록요청, 발행 담당자가 승인하면 품번 뒤 5자리(아트번호)를 겹치지 않게 발행하고 ERP 코드등록 화면에 그대로 붙여 넣기',
     keywords: ['코드', '코드등록', '제품코드', '품번', '아트번호', '일련번호', '등록의뢰', '제품등록', 'ERP', '붙여넣기', '바코드', '온비'],
     icon: Stamp, art: 'codereg', local: false, wide: true, roles: ['member', 'staff', 'admin'],
     component: lazy(() => import('@/tools/codereg')),
