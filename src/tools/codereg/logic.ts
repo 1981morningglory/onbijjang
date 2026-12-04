@@ -230,22 +230,22 @@ export function matches(r: CodeRequest, q: string) {
 }
 
 // ── 품목단가등록 그리드 ─────────────────────────────────
-/** ERP 품목단가등록 그리드의 칸(맨 앞은 행 번호 자리) — 붙여넣기 순서 */
-export const PRICE_COLS = ['', '품명', '품번', '규격', '단위', '적용시작일', '화폐', '적용종료일', '소비자가', '출고율', '대리점가', '출고율2'] as const
+/** ERP 품목단가등록 그리드의 칸 — 붙여넣기 순서(ERP 복사본과 같이 행 번호 자리 없이 ‘품명’부터, 빈 행의 품명 칸을 누르고 붙인다) */
+export const PRICE_COLS = ['품명', '품번', '규격', '단위', '적용시작일', '화폐', '적용종료일', '소비자가', '출고율', '대리점가', '출고율2'] as const
 export interface PriceOptions {
   /** 적용시작일 YYYY-MM-DD */
   start: string
-  /** 적용종료일(비우면 빈칸) */
+  /** 적용종료일(ERP 기본 9999-12-31) */
   end: string
   currency: string
   unit: string
 }
-export const defaultPriceOptions = (today: string): PriceOptions => ({ start: today, end: '', currency: 'KRW', unit: 'EA' })
-const numText = (v: number | null) => (v == null ? '' : String(v))
+export const defaultPriceOptions = (today: string): PriceOptions => ({ start: today, end: '9999-12-31', currency: 'KRW', unit: 'EA' })
+/** ERP 복사본과 같은 숫자 모양: 18,000.00 · 49.20 */
+const numText = (v: number | null) => (v == null ? '' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 /** 의뢰서 한 장 → 품목단가 그리드 한 줄 */
 export function priceRow(r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions): string[] {
   const v: Record<(typeof PRICE_COLS)[number], string> = {
-    '': '',
     품명: r.name,
     품번: partNo(r),
     규격: barcodeOf(r, s),
