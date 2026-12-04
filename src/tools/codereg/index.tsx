@@ -48,7 +48,7 @@ interface Data {
   settings: CodeSettings
   me: Me
 }
-type View = 'list' | 'form' | 'price' | 'settings' | 'admin'
+type View = 'list' | 'form' | 'erp' | 'price' | 'settings' | 'admin'
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
@@ -118,13 +118,14 @@ export default function CodeRegTool() {
   const tabs = [
     { value: 'list' as const, label: '의뢰 목록', icon: List },
     { value: 'form' as const, label: editing?.id ? '의뢰서 고치기' : '제품코드등록의뢰', icon: FilePlus2 },
+    ...(me.issuer ? [{ value: 'erp' as const, label: '코드등록 ERP', icon: ClipboardCopy }] : []),
     ...(me.issuer ? [{ value: 'price' as const, label: '품목단가등록', icon: CalendarDays }] : []),
     ...(me.issuer ? [{ value: 'settings' as const, label: '발행 설정', icon: Settings }] : []),
     ...(me.admin ? [{ value: 'admin' as const, label: '담당자 지정', icon: UserCog }] : []),
   ]
   const lock = async () => {
     await api('/codereg/lock', { method: 'POST' }).catch(() => {})
-    if (view === 'settings' || view === 'price' || editing?.id) {
+    if (view === 'settings' || view === 'price' || view === 'erp' || editing?.id) {
       setEditing(null)
       setView('list')
     }
@@ -194,6 +195,7 @@ export default function CodeRegTool() {
           }}
         />
       )}
+      {view === 'erp' && me.issuer && <ErpView data={data} onOpen={setOpen} />}
       {view === 'price' && me.issuer && <PriceView data={data} onOpen={setOpen} />}
       {view === 'settings' && me.issuer && <SettingsView data={data} onData={setData} />}
       {view === 'admin' && me.admin && <AdminView />}
@@ -256,7 +258,8 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
     try {
       const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: list.map((r) => r.id), state: 'done' } })
       onMerge(out.requests)
-      setPicked(new Set())
+      setFilter('done')
+      setPicked(new Set(out.requests.map((r) => r.id)))
       toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}`)
       await copyList(out.requests, true)
     } catch (e) {
@@ -328,6 +331,11 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             승인(번호 발행){selReq.length ? ` ${selReq.length}건` : ''}
           </Button>
           {!selReq.length && count('requested') > 0 && <span className="text-xs font-semibold text-brand">← 표 왼쪽 칸에 체크하거나, 줄 끝의 [승인]을 누르세요</span>}
+          {filter === 'requested' && !count('requested') && count('done') > 0 && (
+            <button type="button" className="text-xs font-semibold text-brand underline" onClick={() => setFilter('done')}>
+              승인된 의뢰서는 [등록완료 {count('done')}]에 있습니다 →
+            </button>
+          )}
           <Button
             variant="ghost"
             icon={ListChecks}
@@ -387,7 +395,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                     {h}
                   </th>
                 ))}
-                {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">승인</th>}
+                {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">처리</th>}
               </tr>
             </thead>
             <tbody>
@@ -422,6 +430,11 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                       {r.state === 'requested' && (
                         <Button size="sm" icon={Stamp} disabled={busy} onClick={() => approve([r])}>
                           승인
+                        </Button>
+                      )}
+                      {r.state === 'done' && (
+                        <Button size="sm" variant="ghost" icon={ClipboardCopy} onClick={() => copyList([r], false)}>
+                          ERP 복사
                         </Button>
                       )}
                     </td>
@@ -1181,6 +1194,106 @@ function AdminView() {
           )}
         </Field>
       </section>
+    </div>
+  )
+}
+
+// ── 코드등록 ERP 붙여넣기(등록완료만) ─────────────────
+function ErpView({ data, onOpen }: { data: Data; onOpen: (r: CodeRequest) => void }) {
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [copied, setCopied] = useState<CodeRequest[] | null>(null)
+  const rows = useMemo(
+    () =>
+      data.requests
+        .filter((r) => r.state === 'done' && r.serial && matches(r, q))
+        .sort((a, b) => b.serial.localeCompare(a.serial)),
+    [data.requests, q],
+  )
+  const sel = rows.filter((r) => picked.has(r.id))
+  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.id))
+  const copy = async () => {
+    if (!sel.length) return
+    if (await copyText(erpText(sel, data.settings).text)) setCopied(sel)
+    else toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <Callout tone="info">
+        등록완료(승인)된 코드를 ERP <b>코드등록</b> 화면에 붙여 넣을 글로 복사합니다. 복사한 뒤 ERP에서 빈 행의 <b>‘選’ 칸</b>을 누르고 Ctrl+V 하세요. 품목분류는 ERP에서 직접 고르면 됩니다.
+      </Callout>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="relative min-w-56 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+          <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="품번·제품명 일부로 찾기" className="pl-9" aria-label="코드 찾기" />
+        </div>
+        <Button variant="primary" icon={ClipboardCopy} disabled={!sel.length} onClick={copy}>
+          코드등록 ERP 복사{sel.length ? ` (${sel.length}건)` : ''}
+        </Button>
+        <Button
+          variant="ghost"
+          icon={Download}
+          disabled={!sel.length}
+          onClick={() => downloadBlob(new Blob([erpText(sel, data.settings).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
+        >
+          텍스트 파일 받기
+        </Button>
+      </div>
+      {!rows.length ? (
+        <EmptyState icon={ClipboardCopy} title="등록완료된 코드가 없습니다" className="py-12">
+          의뢰 목록에서 등록요청을 승인하면 여기에 나옵니다.
+        </EmptyState>
+      ) : (
+        <div className="max-h-[65dvh] overflow-auto rounded-xl border border-line bg-surface">
+          <table className="w-max min-w-full text-sm">
+            <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
+              <tr>
+                <th className="px-2 py-2">
+                  <Checkbox checked={allOn} onChange={(v) => setPicked(v ? new Set(rows.map((r) => r.id)) : new Set())} label={<span className="sr-only">코드 모두 고르기</span>} />
+                </th>
+                {['품번', '품명', '규격(바코드)', '용도', '자산구분', '등급', '의뢰자', '승인일'].map((h) => (
+                  <th key={h} className="px-2 py-2 font-semibold whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-line/70 hover:bg-paper/60">
+                  <td className="px-2 py-1.5">
+                    <Checkbox
+                      checked={picked.has(r.id)}
+                      onChange={() =>
+                        setPicked((p) => {
+                          const n = new Set(p)
+                          if (n.has(r.id)) n.delete(r.id)
+                          else n.add(r.id)
+                          return n
+                        })
+                      }
+                      label={<span className="sr-only">{r.name} 고르기</span>}
+                    />
+                  </td>
+                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">{partNo(r)}</td>
+                  <td className="max-w-80 truncate px-2 py-1.5" title={r.name}>
+                    <button type="button" className="font-semibold text-ink hover:underline" onClick={() => onOpen(r)}>
+                      {r.name}
+                    </button>
+                  </td>
+                  <td className="num px-2 py-1.5 whitespace-nowrap">{barcodeOf(r, data.settings)}</td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('usage', r.usage)}</td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('asset', r.asset)}</td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('grade', r.grade)}</td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">{r.createdBy?.name}</td>
+                  <td className="num px-2 py-1.5 whitespace-nowrap">{day(r.updatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {copied && <CopiedDialog list={copied} approved={false} data={data} onClose={() => setCopied(null)} />}
     </div>
   )
 }
