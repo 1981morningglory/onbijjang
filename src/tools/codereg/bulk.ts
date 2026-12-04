@@ -1,6 +1,6 @@
 // 코드등록 대량등록 — 엑셀 양식 만들기와 읽기. 양식 1행의 칸 이름으로 읽으므로 칸 순서를 바꿔도 된다.
 // 드롭다운 칸은 화면에 보이는 글자(예: ‘할인점’)로 적고, 앱이 ERP 코드로 바꾼다. 빨간 칸(*)은 필수.
-import type { Worksheet } from 'exceljs'
+import type { DataValidation, Worksheet } from 'exceljs'
 import { cleanRequest } from '../../../server/lib/codereg.mjs'
 import { blankRequest, calcOutPrice, NO_GRADE, OPTIONS, type CodeRequestInput, type OptionKey } from './logic'
 
@@ -14,25 +14,26 @@ interface Col {
   width: number
   note?: string
 }
+// 순서는 [제품코드등록의뢰] 화면과 같다. erp.* 칸은 양식에는 없지만(비우면 기본값) 예전 양식을 읽을 때를 위해 남겨 둔다.
 export const BULK_COLS: Col[] = [
   { key: 'prefix', label: '품번 앞 5자리', req: true, kind: 'text', width: 13, note: '제품 종류 숫자 5자리. 뒤 5자리는 승인 때 발행' },
   { key: 'name', label: '제품명', req: true, kind: 'text', width: 34 },
-  { key: 'ct', label: 'C/T', req: true, kind: 'num', width: 9 },
-  { key: 'ib', label: 'I/B', kind: 'num', width: 8 },
+  { key: 'oldCode', label: '기존제품코드', kind: 'text', width: 13 },
+  { key: 'memo', label: '제품코드 내용', kind: 'text', width: 20 },
+  { key: 'ct', label: 'C/T', req: true, kind: 'num', width: 9, note: '개' },
+  { key: 'ib', label: 'I/B', kind: 'num', width: 8, note: '개' },
   { key: 'plasticG', label: '플라스틱무게(g)', kind: 'num', width: 12 },
-  { key: 'price', label: '소비자가', req: true, kind: 'num', width: 10 },
+  { key: 'price', label: '소비자가', req: true, kind: 'num', width: 10, note: '원' },
   { key: 'outRate1', label: '출고율(1)', req: true, kind: 'rate', width: 10, note: '% 숫자(예: 65)' },
   { key: 'outPrice1', label: '출고가(1)', req: true, kind: 'num', width: 10, note: '비우면 소비자가 × 출고율(1)' },
   { key: 'realRate2', label: '실출고율(2)', req: true, kind: 'rate', width: 11, note: '% 숫자(예: 65)' },
   { key: 'production', label: '제품생산구분', req: true, kind: 'opt', opt: 'production', width: 12 },
   { key: 'origin', label: '원산지구분', req: true, kind: 'opt', opt: 'origin', width: 11 },
+  { key: 'moq', label: 'MOQ', kind: 'num', width: 9, note: '개' },
+  { key: 'logiBarcode', label: '물류바코드', kind: 'text', width: 15 },
   { key: 'usage', label: '용도', req: true, kind: 'opt', opt: 'usage', width: 10 },
   { key: 'asset', label: '자산구분', req: true, kind: 'opt', opt: 'asset', width: 10 },
   { key: 'grade', label: '등급', req: true, kind: 'opt', opt: 'grade', width: 9, note: '없으면 ‘선택안함’' },
-  { key: 'oldCode', label: '기존제품코드', kind: 'text', width: 12 },
-  { key: 'memo', label: '제품코드 내용', kind: 'text', width: 20 },
-  { key: 'moq', label: 'MOQ', kind: 'num', width: 9 },
-  { key: 'logiBarcode', label: '물류바코드', kind: 'text', width: 15 },
   { key: 'prodManager', label: '생산담당자', kind: 'text', width: 10 },
   { key: 'salesManager', label: '영업담당자', kind: 'text', width: 10 },
   { key: 'devManager', label: '개발담당자', kind: 'text', width: 10 },
@@ -46,6 +47,8 @@ export const BULK_COLS: Col[] = [
   { key: 'erp.issue', label: '불출구분', kind: 'opt', opt: 'issue', width: 17, note: '비우면 자동출고(투입실적)' },
   { key: 'erp.vat', label: '부가세 구분', kind: 'opt', opt: 'vat', width: 11, note: '비우면 과세' },
 ]
+/** 엑셀 양식에 넣는 칸(기본 등록 화면과 같은 칸) */
+export const TEMPLATE_COLS = BULK_COLS.filter((c) => !c.key.startsWith('erp.'))
 const choices = (c: Col) => [...OPTIONS[c.opt!].map(([l]) => l), ...(c.opt === 'grade' ? ['선택안함'] : [])]
 const ROWS = 500
 const FONT = '맑은 고딕'
@@ -55,24 +58,24 @@ export async function buildBulkTemplate(): Promise<ArrayBuffer> {
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   const ws: Worksheet = wb.addWorksheet('대량등록', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] })
-  ws.columns = BULK_COLS.map((c) => ({ header: c.req ? `${c.label}*` : c.label, key: c.key, width: c.width }))
+  ws.columns = TEMPLATE_COLS.map((c) => ({ header: c.req ? `${c.label}*` : c.label, key: c.key, width: c.width }))
   const head = ws.getRow(1)
   head.height = 30
-  BULK_COLS.forEach((c, i) => {
+  TEMPLATE_COLS.forEach((c, i) => {
     const cell = head.getCell(i + 1)
     cell.font = { name: FONT, bold: true, size: 10, color: { argb: c.req ? 'FFC22F1C' : 'FF14201A' } }
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.key.startsWith('erp.') ? 'FFEFEBDF' : c.req ? 'FFFBE3DE' : 'FFF7F4EC' } }
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.req ? 'FFFBE3DE' : 'FFF7F4EC' } }
     cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
     cell.border = { bottom: { style: 'thin', color: { argb: 'FFC4BAA1' } } }
     if (c.note) cell.note = c.note
     const col = ws.getColumn(i + 1)
     if (c.kind === 'text') col.numFmt = '@'
-    for (let r = 2; r <= ROWS + 1; r++) {
-      const v = ws.getCell(r, i + 1)
-      v.font = { name: FONT, size: 10 }
-      if (c.kind === 'opt') v.dataValidation = { type: 'list', allowBlank: true, formulae: [`"${choices(c).join(',')}"`], showErrorMessage: true, errorTitle: '목록에서 고르세요', error: `${choices(c).join(', ')} 중에서 고르세요.` }
-      else if (c.kind !== 'text') v.dataValidation = { type: 'decimal', operator: 'greaterThanOrEqual', allowBlank: true, formulae: [0], showErrorMessage: true, errorTitle: '숫자', error: '숫자만 적어 주세요.' }
-    }
+    col.font = { name: FONT, size: 10 }
+    // 칸마다 넣으면 exceljs가 겹치는 범위(L2:L501 + L10:L501)를 써서 엑셀이 드롭다운을 지운다 → 열 범위 하나로
+    const range = `${col.letter}2:${col.letter}${ROWS + 1}`
+    const dv = (ws as unknown as { dataValidations: { add: (a: string, v: DataValidation) => void } }).dataValidations
+    if (c.kind === 'opt') dv.add(range, { type: 'list', allowBlank: true, formulae: [`"${choices(c).join(',')}"`], showErrorMessage: true, errorTitle: '목록에서 고르세요', error: `${choices(c).join(', ')} 중에서 고르세요.` })
+    else if (c.kind !== 'text') dv.add(range, { type: 'decimal', operator: 'greaterThanOrEqual', allowBlank: true, formulae: [0], showErrorMessage: true, errorTitle: '숫자', error: '숫자만 적어 주세요.' })
   })
   const g = wb.addWorksheet('작성 안내')
   g.columns = [{ width: 18 }, { width: 8 }, { width: 70 }]
@@ -80,9 +83,10 @@ export async function buildBulkTemplate(): Promise<ArrayBuffer> {
     ['코드등록 대량등록 양식', null, null],
     ['‘대량등록’ 시트의 2행부터 한 줄에 한 품목씩 적고, 코드등록 앱의 [대량등록]에서 이 파일을 올리세요.', null, null],
     ['빨간 칸(*)은 필수입니다. 하나라도 비면 그 줄은 요청되지 않습니다. 뒤 5자리 일련번호는 발행 담당자가 승인할 때 나옵니다.', null, null],
+    ['드롭다운 칸(제품생산구분·원산지구분·용도·자산구분·등급)은 칸을 누르면 오른쪽에 나오는 ▼ 단추로 고르세요. 관리사업장·부가세 등 ERP 추가 항목은 기본값으로 들어갑니다.', null, null],
     [null, null, null],
     ['칸', '필수', '적는 법 / 고를 수 있는 값'],
-    ...BULK_COLS.map((c) => [c.label, c.req ? '필수' : '', [c.kind === 'opt' ? choices(c).join(', ') : c.kind === 'text' ? '글자' : '숫자', c.note].filter(Boolean).join(' — ')]),
+    ...TEMPLATE_COLS.map((c) => [c.label, c.req ? '필수' : '', [c.kind === 'opt' ? choices(c).join(', ') : c.kind === 'text' ? '글자' : '숫자', c.note].filter(Boolean).join(' — ')]),
   ]
   rows.forEach((r, i) => {
     const row = g.addRow(r)

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
 import * as XLSX from 'xlsx'
 import { describe, expect, it } from 'vitest'
-import { BULK_COLS, buildBulkTemplate, parseBulk } from './bulk'
+import { buildBulkTemplate, parseBulk, TEMPLATE_COLS } from './bulk'
 
 // 시험용 가짜 값(실제 회사 자료 아님)
 async function filledTemplate(rows: Record<string, unknown>[]) {
@@ -9,7 +9,7 @@ async function filledTemplate(rows: Record<string, unknown>[]) {
   await wb.xlsx.load(await buildBulkTemplate())
   const ws = wb.getWorksheet('대량등록')!
   rows.forEach((r, i) => {
-    BULK_COLS.forEach((c, k) => {
+    TEMPLATE_COLS.forEach((c, k) => {
       if (r[c.label] !== undefined) ws.getCell(i + 2, k + 1).value = r[c.label] as ExcelJS.CellValue
     })
   })
@@ -25,8 +25,13 @@ describe('대량등록 엑셀', () => {
     await wb.xlsx.load(await buildBulkTemplate())
     const ws = wb.getWorksheet('대량등록')!
     expect(ws.getCell(1, 1).value).toBe('품번 앞 5자리*')
-    expect(ws.getCell(1, 4).value).toBe('I/B')
-    const usage = BULK_COLS.findIndex((c) => c.key === 'usage') + 1
+    // 기본 등록 화면과 같은 순서·칸(ERP 추가 항목은 빼고)
+    expect(ws.getRow(1).values).toEqual([undefined, ...TEMPLATE_COLS.map((c) => (c.req ? `${c.label}*` : c.label))])
+    expect(ws.getCell(1, 2).value).toBe('제품명*')
+    expect(ws.getCell(1, 6).value).toBe('I/B')
+    expect(TEMPLATE_COLS.some((c) => c.key.startsWith('erp.'))).toBe(false)
+    for (const k of ['production', 'origin', 'asset', 'grade']) expect(ws.getCell(500, TEMPLATE_COLS.findIndex((c) => c.key === k) + 1).dataValidation?.type).toBe('list')
+    const usage = TEMPLATE_COLS.findIndex((c) => c.key === 'usage') + 1
     expect(ws.getCell(2, usage).dataValidation?.formulae?.[0]).toContain('할인점')
     expect(wb.getWorksheet('작성 안내')).toBeTruthy()
   })
