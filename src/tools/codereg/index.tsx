@@ -1275,7 +1275,7 @@ function PriceView({ data, onOpen }: { data: Data; onOpen: (r: CodeRequest) => v
       </Callout>
       <section className="grid gap-3 rounded-xl border border-line bg-surface p-4 sm:grid-cols-4">
         <Field label={<span className="text-danger">적용시작일 *</span>}>{(id) => <TextInput id={id} type="date" value={o.start} onChange={(e) => setOpt('start', e.target.value)} />}</Field>
-        <Field label="적용종료일" hint="비우면 빈칸">
+        <Field label="적용종료일" hint="기본 9999-12-31(비우면 빈칸)">
           {(id) => <TextInput id={id} type="date" value={o.end} onChange={(e) => setOpt('end', e.target.value)} />}
         </Field>
         <Field label={<span className="text-danger">화폐 *</span>}>{(id) => <TextInput id={id} value={o.currency} onChange={(e) => setOpt('currency', e.target.value.trim())} />}</Field>

@@ -128,7 +128,7 @@ describe('품목단가등록', () => {
     const o = defaultPriceOptions('2026-12-04')
     const cells = priceRow(req({ serial: '22890', prefix: '10400' }), { barcodePrefix: '' }, o)
     expect(cells.length).toBe(PRICE_COLS.length)
-    expect(cells).toEqual(['', '시험 노트', '10400-22890', '8801237228906', 'EA', '2026-12-04', 'KRW', '', '1000', '50', '500', '48'])
+    expect(cells).toEqual(['시험 노트', '10400-22890', '8801237228906', 'EA', '2026-12-04', 'KRW', '9999-12-31', '1,000.00', '50.00', '500.00', '48.00'])
     expect(barcodeOf(req({ serial: '', state: 'requested' }), {})).toBe('')
     expect(priceText([req(), req({ serial: '', state: 'requested' })], {}, o).split('\r\n').filter(Boolean).length).toBe(1)
   })
