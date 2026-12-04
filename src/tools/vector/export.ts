@@ -68,5 +68,7 @@ export async function exportVector(result: TraceResult, look: Look, size: OutSiz
   if (format === 'svg') return new Blob([buildSvg(result, look, size)], { type: 'image/svg+xml' })
   if (format === 'eps') return new Blob([buildEps(result, look, size)], { type: 'application/postscript' })
   if (format === 'pdf') return buildPdf(result, look, size)
+  // 일러스트레이터는 PDF 호환 .ai 를 그대로 연다(Illustrator CS 이후 .ai 의 기본 구조가 PDF)
+  if (format === 'ai') return new Blob([await (await buildPdf(result, look, size)).arrayBuffer()], { type: 'application/illustrator' })
   return renderPng(buildSvg(result, look, size), size, pngScale)
 }

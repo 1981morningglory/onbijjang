@@ -125,7 +125,8 @@ export function buildEps(result: TraceResult, look: Look, size: OutSize): string
   return lines.join('\n')
 }
 
-export type VectorFormat = 'svg' | 'pdf' | 'eps' | 'png'
+/** ai: 일러스트레이터가 여는 PDF 호환 파일(내용은 PDF, 확장자만 .ai) */
+export type VectorFormat = 'svg' | 'ai' | 'pdf' | 'eps' | 'png'
 
 export function outputName(base: string, format: VectorFormat, pngScale = 1): string {
   return format === 'png' ? `${base}_벡터${pngScale > 1 ? `_${pngScale}x` : ''}.png` : `${base}_벡터.${format}`
@@ -133,11 +134,12 @@ export function outputName(base: string, format: VectorFormat, pngScale = 1): st
 
 /**
  * 작업 이미지 크기: 긴 변을 maxSide 이하로 줄인다.
- * 아주 작은 그림(긴 변 600px 미만)은 최대 4배까지 키워서 곡선이 계단을 덜 따라가게 한다.
+ * maxSide 보다 작은 그림은 maxSide 까지 키운다(보통 최대 2배, 긴 변 600px 미만은 최대 4배).
+ * 키우면 1–2px 획(작은 글자·가는 선)이 여러 픽셀이 되어 끊기지 않고, 곡선이 계단을 덜 따라간다.
  */
 export function workingSize(w: number, h: number, maxSide: number): { width: number; height: number; scale: number } {
   const long = Math.max(w, h)
-  const k = long > maxSide ? maxSide / long : long < 600 ? Math.min(4, 600 / long) : 1
+  const k = long > maxSide ? maxSide / long : Math.min(long < 600 ? 4 : 2, maxSide / long)
   const width = Math.max(1, Math.round(w * k))
   const height = Math.max(1, Math.round(h * k))
   return { width, height, scale: w / width }

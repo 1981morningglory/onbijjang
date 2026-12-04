@@ -190,8 +190,68 @@ describe('출력', () => {
   it('파일 이름·작업 크기', () => {
     expect(outputName('로고', 'svg')).toBe('로고_벡터.svg')
     expect(outputName('로고', 'png', 4)).toBe('로고_벡터_4x.png')
+    expect(outputName('로고', 'ai')).toBe('로고_벡터.ai')
     expect(workingSize(4000, 2000, 1600)).toEqual({ width: 1600, height: 800, scale: 2.5 })
     expect(workingSize(100, 50, 1600).width).toBe(400)
-    expect(workingSize(1000, 800, 1600).scale).toBe(1)
+    // 작은 그림은 디테일 한도까지 키운다(보통 최대 2배)
+    expect(workingSize(1000, 800, 1600)).toEqual({ width: 1600, height: 1280, scale: 0.625 })
+    expect(workingSize(800, 400, 1600).width).toBe(1600)
+    expect(workingSize(800, 400, 1000).width).toBe(1000)
+    expect(workingSize(1600, 900, 1600).scale).toBe(1)
   })
 })
+
+/** 4×4 표본으로 덮인 비율(안티에일리어싱 흉내) */
+function coverage(x: number, y: number, inside: (x: number, y: number) => boolean) {
+  let n = 0
+  for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) if (inside(x - 0.5 + (sx + 0.5) / 4, y - 0.5 + (sy + 0.5) / 4)) n++
+  return n / 16
+}
+const mix = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+const CREAM: [number, number, number] = [255, 250, 232]
+const INK: [number, number, number] = [34, 34, 34]
+const GRAY: [number, number, number] = [85, 85, 85]
+const isRedish = (c: { r: number; g: number; b: number }) => c.r > 150 && c.g < 90 && c.b < 90
+
+describe('가는 선·작은 글자·경계 중간색', () => {
+  // 넓은 검은 띠 + 1px 남짓한 기울어진 빨간 선(평평한 픽셀이 거의 없음)
+  const lineImg = () =>
+    makeImage(300, 120, (x, y) => {
+      if (y > 80 && y < 110) return INK
+      const t = coverage(x, y, (px, py) => Math.abs(py - (20 + px * 0.08)) < 0.6)
+      return mix(CREAM, RED, t)
+    })
+  it('평평한 곳이 없는 가는 선의 색도 팔레트에 들어간다', () => {
+    const res = traceImage(lineImg(), DEFAULT_TRACE)
+    expect(res.palette.some(isRedish)).toBe(true)
+  })
+  it('1px 남짓한 기울어진 선이 점선처럼 끊기지 않는다', () => {
+    const res = traceImage(lineImg(), { ...DEFAULT_TRACE, minArea: 4 })
+    const red = res.shapes.find((s) => isRedish(res.palette[s.color]))!
+    expect(red.regions).toBe(1)
+  })
+  it('파랑·흰색 경계의 중간색이 회색(세 번째 색)으로 빠지지 않는다', () => {
+    const img = makeImage(200, 100, (x, y) => {
+      if (x > 150 && y > 60) return GRAY
+      return mix(WHITE, BLUE, coverage(x, y, (px, py) => (px - 60) ** 2 + (py - 50) ** 2 < 35 ** 2))
+    })
+    const res = traceImage(img, DEFAULT_TRACE)
+    const gray = res.shapes.find((s) => Math.abs(res.palette[s.color].r - 85) < 12 && Math.abs(res.palette[s.color].b - 85) < 12)!
+    expect(gray.regions).toBe(1)
+  })
+  it('45° 언저리의 계단을 모서리로 보지 않는다(큰 원은 모서리 없이)', () => {
+    const pts: [number, number][] = []
+    // 45° 근처에 3칸 계단이 섞인 격자 경로
+    const steps = 'EESSSEEESSEESSSEEESS'.repeat(6)
+    let x = 0
+    let y = 0
+    pts.push([x, y])
+    for (const c of steps) {
+      if (c === 'E') x++
+      else y++
+      pts.push([x, y])
+    }
+    expect(findCorners(pts, false, 50)).toEqual([])
+  })
+})
+

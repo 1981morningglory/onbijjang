@@ -59,9 +59,10 @@ interface Output {
   size: OutSize
 }
 
-const FORMAT_LABEL: Record<VectorFormat, string> = { svg: 'SVG', pdf: 'PDF', eps: 'EPS', png: 'PNG' }
+const FORMAT_LABEL: Record<VectorFormat, string> = { svg: 'SVG', ai: 'AI', pdf: 'PDF', eps: 'EPS', png: 'PNG' }
 const FORMAT_HINT: Record<VectorFormat, string> = {
   svg: '웹·피그마·일러스트레이터에서 바로 열고 고칠 수 있습니다.',
+  ai: '일러스트레이터 파일(.ai). 더블클릭하면 일러스트레이터에서 열려 도형을 바로 고칠 수 있습니다.',
   pdf: '인쇄소 전달용. 일러스트레이터에서 열면 도형을 고칠 수 있습니다.',
   eps: '일러스트레이터·코렐드로우 등 예전 프로그램용입니다.',
   png: '벡터로 다듬은 결과를 원하는 크기의 이미지로 저장합니다.',
@@ -336,7 +337,7 @@ export default function VectorTool() {
           block
           value={settings.format}
           onValue={(format) => set({ format })}
-          options={(['svg', 'pdf', 'eps', 'png'] as const).map((f) => ({ value: f, label: FORMAT_LABEL[f] }))}
+          options={(['svg', 'ai', 'pdf', 'eps', 'png'] as const).map((f) => ({ value: f, label: FORMAT_LABEL[f] }))}
         />
         <p className="-mt-1 text-sm text-muted">{FORMAT_HINT[settings.format]}</p>
         {settings.format === 'png' && (

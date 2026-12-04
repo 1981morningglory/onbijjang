@@ -87,6 +87,22 @@ export function rgbToLab(r: number, g: number, b: number): [number, number, numb
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
 }
 
+/** CIE Lab (D65) → sRGB */
+export function labToRgb(L: number, a: number, b: number): [number, number, number] {
+  const fy = (L + 16) / 116
+  const fx = fy + a / 500
+  const fz = fy - b / 200
+  const inv = (t: number) => (t > 0.206893 ? t * t * t : (t - 16 / 116) / 7.787)
+  const x = inv(fx) * 0.95047
+  const y = inv(fy)
+  const z = inv(fz) * 1.08883
+  const R = x * 3.2406 + y * -1.5372 + z * -0.4986
+  const G = x * -0.9689 + y * 1.8758 + z * 0.0415
+  const B = x * 0.0557 + y * -0.204 + z * 1.057
+  const g = (c: number) => 255 * Math.max(0, Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055))
+  return [g(R), g(G), g(B)]
+}
+
 function dist2(a: ArrayLike<number>, ai: number, b: ArrayLike<number>, bi: number) {
   const d0 = a[ai] - b[bi]
   const d1 = a[ai + 1] - b[bi + 1]
@@ -109,6 +125,88 @@ export function flatMask(img: RasterInput, threshold = 36): Uint8Array {
       out[i] = 1
     }
   return out
+}
+
+/** 점 c 에서 선분 a–b 까지 거리(RGB) */
+function segDist(c: ArrayLike<number>, a: ArrayLike<number>, b: ArrayLike<number>) {
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2]
+  const l2 = abx * abx + aby * aby + abz * abz
+  const t = l2 ? Math.max(0, Math.min(1, ((c[0] - a[0]) * abx + (c[1] - a[1]) * aby + (c[2] - a[2]) * abz) / l2)) : 0
+  return Math.hypot(c[0] - a[0] - abx * t, c[1] - a[1] - aby * t, c[2] - a[2] - abz * t)
+}
+
+const UNEXPLAINED_RGB = 40
+
+/**
+ * 경계의 중간색(두 색이 섞인 안티에일리어싱)이 엉뚱한 세 번째 색에 더 가까울 때가 있다
+ * (예: 파랑·흰색 경계 픽셀이 회색에 가까움 → 글자 테두리에 회색 띠). 두 색의 섞임으로 훨씬 잘 설명되면
+ * 그 두 색 가운데 가까운 쪽으로 보낸다.
+ */
+function mixedOwner(c: [number, number, number], pal: [number, number, number][], nearest: number): number {
+  const k = pal.length
+  if (k < 3) return nearest
+  const p = pal[nearest]
+  const dNear = Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2])
+  if (dNear < 20) return nearest
+  let bestRes = dNear * 0.5
+  let owner = nearest
+  for (let i = 0; i < k; i++) {
+    for (let j = i + 1; j < k; j++) {
+      const a = pal[i]
+      const b = pal[j]
+      const res = segDist(c, a, b)
+      if (res >= bestRes) continue
+      bestRes = res
+      owner = Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]) <= Math.hypot(c[0] - b[0], c[1] - b[1], c[2] - b[2]) ? i : j
+    }
+  }
+  return owner
+}
+
+/**
+ * 평평한 곳이 거의 없는 색(가는 선·작은 글자)은 첫 고르기에서 빠진다. 이미 고른 색 하나나
+ * 두 색이 섞인 경계 중간색(안티에일리어싱)으로 설명되지 않는 색 통 가운데 많은 것부터 더한다.
+ */
+function addUnexplained(bins: { c: number; rgb: [number, number, number]; lab: [number, number, number] }[], opaque: number, picked: [number, number, number][], pickedRgb: [number, number, number][], target: number) {
+  const minCount = Math.max(12, opaque * 0.00005)
+  // 이미 고른 색 하나, 또는 두 색의 섞임에서 얼마나 먼가
+  const gap = (rgb: [number, number, number]) => {
+    let d = Infinity
+    for (let i = 0; i < pickedRgb.length; i++) {
+      d = Math.min(d, Math.hypot(rgb[0] - pickedRgb[i][0], rgb[1] - pickedRgb[i][1], rgb[2] - pickedRgb[i][2]))
+      for (let j = i + 1; j < pickedRgb.length; j++) d = Math.min(d, segDist(rgb, pickedRgb[i], pickedRgb[j]))
+    }
+    return d
+  }
+  const pool = bins.slice(0, 3000)
+  while (picked.length < target) {
+    // 설명되지 않는 색 통들. 가는 선은 바탕과 섞인 정도가 픽셀마다 달라 여러 통에 흩어지므로
+    // 서로 가까운(RGB 56 안) 통을 묶어 세고, 가장 큰 묶음에서 가장 멀리 벗어난(가장 진한) 색을 고른다.
+    const un = pool.map((b) => ({ b, g: gap(b.rgb) })).filter((u) => u.g >= UNEXPLAINED_RGB)
+    if (!un.length) return
+    let seed = -1
+    let seedScore = 0
+    for (let i = 0; i < un.length; i++) {
+      let sc = 0
+      for (const v of un) if (Math.hypot(un[i].b.rgb[0] - v.b.rgb[0], un[i].b.rgb[1] - v.b.rgb[1], un[i].b.rgb[2] - v.b.rgb[2]) < 56) sc += v.b.c
+      if (sc > seedScore) (seedScore = sc), (seed = i)
+    }
+    if (seed < 0 || seedScore < minCount) return
+    const center = un[seed].b.rgb
+    let best = un[seed]
+    for (const v of un) {
+      if (Math.hypot(center[0] - v.b.rgb[0], center[1] - v.b.rgb[1], center[2] - v.b.rgb[2]) >= 80 || v.b.c < 2) continue
+      if (v.g > best.g) best = v
+    }
+    // 이미 고른 색과 ΔE 20 안쪽(JPEG 가장자리의 바랜 색 등)은 새 색으로 치지 않는다
+    if (!picked.every((p) => Math.hypot(p[0] - best.b.lab[0], p[1] - best.b.lab[1], p[2] - best.b.lab[2]) >= 20)) {
+      // 이 묶음은 버리고 다음 묶음을 본다
+      for (const v of un) if (Math.hypot(center[0] - v.b.rgb[0], center[1] - v.b.rgb[1], center[2] - v.b.rgb[2]) < 80) pool.splice(pool.indexOf(v.b), 1)
+      continue
+    }
+    picked.push(best.b.lab)
+    pickedRgb.push(best.b.rgb)
+  }
 }
 
 /**
@@ -139,7 +237,7 @@ export function choosePalette(img: RasterInput, colors: number): Float32Array {
         bin.b += data[o + 2]
       } else bins.set(key, { c: 1, r: data[o], g: data[o + 1], b: data[o + 2] })
     }
-    return { count, sorted: [...bins.values()].sort((a, b) => b.c - a.c).map((b) => ({ c: b.c, lab: rgbToLab(b.r / b.c, b.g / b.c, b.b / b.c) })) }
+    return { count, sorted: [...bins.values()].sort((a, b) => b.c - a.c).map((b) => ({ c: b.c, rgb: [b.r / b.c, b.g / b.c, b.b / b.c] as [number, number, number], lab: rgbToLab(b.r / b.c, b.g / b.c, b.b / b.c) })) }
   }
   const all = collect(false)
   const opaque = all.count
@@ -152,9 +250,10 @@ export function choosePalette(img: RasterInput, colors: number): Float32Array {
   const auto = colors <= 0
   const target = auto ? MAX_COLORS : Math.min(MAX_COLORS, Math.max(1, Math.round(colors)))
   const picked: [number, number, number][] = []
+  const pickedRgb: [number, number, number][] = []
   // 자동: 서로 ΔE 14 이상 떨어진 색만, 전체의 0.15% 이상 쓰인 통만, 99.3% 를 덮으면 그만.
   // 개수 지정: 거리 기준을 낮춰 가며 원하는 개수를 채운다.
-  const pass = (src: { count: number; sorted: { c: number; lab: [number, number, number] }[] }, minDE: number, minShare: number) => {
+  const pass = (src: { count: number; sorted: { c: number; rgb: [number, number, number]; lab: [number, number, number] }[] }, minDE: number, minShare: number) => {
     let covered = 0
     for (const b of src.sorted) {
       if (picked.length >= target) break
@@ -169,10 +268,18 @@ export function choosePalette(img: RasterInput, colors: number): Float32Array {
           break
         }
       }
-      if (!near) picked.push(lab)
+      if (!near) {
+        picked.push(lab)
+        pickedRgb.push(b.rgb)
+      }
     }
   }
-  if (auto) pass(primary, 12, 0.001)
+  let firstPass = 0
+  if (auto) {
+    pass(primary, 12, 0.001)
+    firstPass = picked.length
+    if (flatOk) addUnexplained(all.sorted, opaque, picked, pickedRgb, target)
+  }
   else
     for (const de of [22, 14, 9, 5, 2, 0.5]) {
       if (picked.length >= target) break
@@ -223,15 +330,22 @@ export function choosePalette(img: RasterInput, colors: number): Float32Array {
   }
   if (!auto) return centers
   // 자동: 다듬은 뒤에도 너무 비슷한 색(ΔE 13 미만, JPEG 얼룩 등)은 하나로 합친다
-  const list = Array.from({ length: k }, (_, c) => ({ lab: [centers[c * 3], centers[c * 3 + 1], centers[c * 3 + 2]], n: sums[c * 4 + 3] }))
+  // 가는 선 등으로 더한 색은 평평한 표본이 없어 세기가 0일 수 있다 → 1로(합칠 때 0으로 나누지 않게)
+  // 첫 고르기에서 들어온 색 가운데 평평한 픽셀이 아주 적고(1.5% 미만) 다른 색과 ΔE 28 안쪽이면
+  // JPEG 가장자리의 바랜 색 같은 얼룩으로 보고 합친다(가는 선으로 더한 색은 제외).
+  const list = Array.from({ length: k }, (_, c) => ({ lab: [centers[c * 3], centers[c * 3 + 1], centers[c * 3 + 2]], n: sums[c * 4 + 3] || 1, added: c >= firstPass }))
+  const totalN = list.reduce((t, c) => t + c.n, 0)
   for (;;) {
     let bi = -1
     let bj = -1
-    let bd = 13
+    let bd = Infinity
     for (let i = 0; i < list.length; i++)
       for (let j = i + 1; j < list.length; j++) {
         const d = Math.hypot(list[i].lab[0] - list[j].lab[0], list[i].lab[1] - list[j].lab[1], list[i].lab[2] - list[j].lab[2])
-        if (d < bd) (bd = d), (bi = i), (bj = j)
+        const minor = (c: (typeof list)[number]) => !c.added && c.n < totalN * 0.015
+        // 가는 선으로 더한 색도 다듬은 뒤 기존 색과 ΔE 20 안쪽으로 붙었으면 합친다
+        const merge = d < 13 || (d < 28 && (minor(list[i]) || minor(list[j]))) || (d < 20 && (list[i].added || list[j].added))
+        if (merge && d < bd) (bd = d), (bi = i), (bj = j)
       }
     if (bi < 0) break
     const a = list[bi]
@@ -239,6 +353,7 @@ export function choosePalette(img: RasterInput, colors: number): Float32Array {
     const tot = a.n + b.n || 1
     a.lab = a.lab.map((v, t) => (v * a.n + b.lab[t] * b.n) / tot)
     a.n = tot
+    a.added = a.added && b.added
     list.splice(bj, 1)
   }
   return Float32Array.from(list.flatMap((c) => c.lab))
@@ -251,6 +366,7 @@ export function assignColors(img: RasterInput, centers: Float32Array): Int32Arra
   const out = new Int32Array(n)
   const cache = new Map<number, number>()
   const { data } = img
+  const rgb = Array.from({ length: k }, (_, c) => labToRgb(centers[c * 3], centers[c * 3 + 1], centers[c * 3 + 2]))
   for (let i = 0; i < n; i++) {
     const o = i * 4
     if (data[o + 3] < ALPHA_CUTOFF || k === 0) {
@@ -270,28 +386,62 @@ export function assignColors(img: RasterInput, centers: Float32Array): Int32Arra
           best = c
         }
       }
+      best = mixedOwner([data[o], data[o + 1], data[o + 2]], rgb, best)
       cache.set(key, best)
     }
     out[i] = best
   }
-  return out
+  return rescueThinLines(img, out, rgb)
 }
 
-/** 팔레트 중심의 평균 RGB(실제 픽셀 평균) */
-function paletteRgb(img: RasterInput, labels: Int32Array, k: number): Array<[number, number, number]> {
-  const sum = new Float64Array(k * 4)
-  for (let i = 0; i < labels.length; i++) {
-    const c = labels[i]
-    if (c < 0) continue
-    sum[c * 4] += img.data[i * 4]
-    sum[c * 4 + 1] += img.data[i * 4 + 1]
-    sum[c * 4 + 2] += img.data[i * 4 + 2]
-    sum[c * 4 + 3]++
+/**
+ * 1px 안팎의 가는 선은 두 픽셀에 반씩 걸쳐 그려져(안티에일리어싱) 가까운 색으로만 나누면 배경이 되어 점선처럼 끊긴다.
+ * 배경 A 와 선 색 B 가 섞인 픽셀(B 쪽 비율 0.3–0.5)이 가로나 세로로 양옆보다 B 에 더 가까우면(능선) B 로 본다.
+ * 두꺼운 도형의 가장자리는 안쪽 이웃이 더 진하므로 능선이 아니라 바뀌지 않는다.
+ */
+function rescueThinLines(img: RasterInput, labels: Int32Array, pal: [number, number, number][]): Int32Array {
+  const k = pal.length
+  if (k < 2) return labels
+  const { data, width: w, height: h } = img
+  const out = labels.slice()
+  const frac = (q: number, a: [number, number, number], b: [number, number, number]) => {
+    const o = q * 4
+    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2]
+    const l2 = abx * abx + aby * aby + abz * abz || 1
+    return Math.max(0, Math.min(1, ((data[o] - a[0]) * abx + (data[o + 1] - a[1]) * aby + (data[o + 2] - a[2]) * abz) / l2))
   }
-  return Array.from({ length: k }, (_, c) => {
-    const cnt = sum[c * 4 + 3] || 1
-    return [Math.round(sum[c * 4] / cnt), Math.round(sum[c * 4 + 1] / cnt), Math.round(sum[c * 4 + 2] / cnt)]
-  })
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x
+      const A = labels[p]
+      if (A < 0) continue
+      const o = p * 4
+      const a = pal[A]
+      if (Math.hypot(data[o] - a[0], data[o + 1] - a[1], data[o + 2] - a[2]) < 24) continue
+      let bestB = -1
+      let bestRes = 30
+      let bestF = 0
+      for (let B = 0; B < k; B++) {
+        if (B === A) continue
+        const b = pal[B]
+        const f = frac(p, a, b)
+        if (f < 0.3) continue
+        const res = Math.hypot(data[o] - (a[0] + (b[0] - a[0]) * f), data[o + 1] - (a[1] + (b[1] - a[1]) * f), data[o + 2] - (a[2] + (b[2] - a[2]) * f))
+        if (res < bestRes) (bestRes = res), (bestB = B), (bestF = f)
+      }
+      if (bestB < 0) continue
+      const b = pal[bestB]
+      // 양옆이 모두 배경 A 일 때만(다른 도형의 가장자리에 붙은 픽셀은 제외)
+      // 곧은 경계를 따라 놓인 이웃(값이 같음)은 능선이 아니다 → 적어도 한쪽은 뚜렷이 옅어야 한다
+      const ridge = (q1: number, q2: number) => {
+        if (labels[q1] !== A || labels[q2] !== A) return false
+        const f1 = frac(q1, a, b)
+        const f2 = frac(q2, a, b)
+        return bestF >= f1 && bestF >= f2 && bestF - Math.min(f1, f2) >= 0.25
+      }
+      if (ridge(p - 1, p + 1) || ridge(p - w, p + w)) out[p] = bestB
+    }
+  return out
 }
 
 // ───────────────────────── 영역 ─────────────────────────
@@ -683,9 +833,10 @@ function fitCubic(pts: P[], first: number, last: number, tHat1: P, tHat2: P, err
 export function findCorners(pts: P[], closed: boolean, cornerAngle: number): number[] {
   const m = closed ? pts.length - 1 : pts.length // 닫힌 체인은 마지막 점 = 첫 점
   if (m < 4) return []
-  const k = Math.max(2, Math.min(4, Math.floor(m / 4)))
+  // 살피는 폭: 격자 계단 하나(예: 45° 곡선에서 생기는 3칸 계단)를 모서리로 오해하지 않도록 긴 선은 7칸까지 본다
+  const k = Math.max(2, Math.min(7, Math.floor(m / 8)))
   // 아주 작은 고리(작은 구멍·점)는 조금만 굽어도 크게 꺾여 보이니 기준을 높인다
-  const threshold = cornerAngle + (4 - k) * 14
+  const threshold = cornerAngle + Math.max(0, 4 - k) * 14
   const turn = new Float64Array(m)
   const get = (i: number) => pts[closed ? ((i % m) + m) % m : i]
   for (let i = 0; i < m; i++) {
@@ -894,7 +1045,9 @@ export function traceImage(img: RasterInput, opts: TraceOptions, onProgress?: Pr
   for (let c = 0; c < k0; c++) if (used[c] > 0) remap[c] = k++
   for (let i = 0; i < colors.length; i++) if (colors[i] >= 0) colors[i] = remap[colors[i]]
 
-  const rgb = paletteRgb(img, colors, k)
+  // 출력 색은 팔레트 중심(평평한 픽셀로 다듬은 색). 픽셀 평균을 쓰면 가는 선은 바탕과 섞인 경계 픽셀이 많아 옅어진다.
+  const rgb: [number, number, number][] = []
+  for (let c = 0; c < k0; c++) if (remap[c] >= 0) rgb.push(labToRgb(centers[c * 3], centers[c * 3 + 1], centers[c * 3 + 2]).map(Math.round) as [number, number, number])
   const area = new Float64Array(k)
   const border = new Float64Array(k)
   let opaque = 0
