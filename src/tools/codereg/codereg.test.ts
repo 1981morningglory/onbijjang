@@ -86,7 +86,7 @@ describe('ERP 붙여넣기 글', () => {
     expect(warnings.some((w) => w.includes('99999') && w.includes('품목분류'))).toBe(true)
     // 승인 전(번호 없음)은 빼고, 담당자 사번을 모르는 의뢰자 화면에서도 깨지지 않는다
     expect(erpText([req({ serial: '', state: 'requested' })], settings).text).toBe('\r\n')
-    expect(erpRow(req(), { classes: {} }).warnings.length).toBe(4)
+    expect(erpRow(req(), { classes: {} }).warnings.length).toBe(3)
   })
   it('바코드 검사 숫자', () => {
     expect(ean13('400638133393')).toBe('4006381333931')
@@ -119,5 +119,17 @@ describe('기타', () => {
     const i = inputOf(req())
     expect('serial' in i).toBe(false)
     expect(i.name).toBe('시험 노트')
+  })
+})
+
+describe('품목단가등록', () => {
+  it('품번 앞-뒤, 규격은 8801237 + 일련번호 + 검사 숫자(기본), 단가는 의뢰 내용', async () => {
+    const { priceRow, priceText, PRICE_COLS, barcodeOf, defaultPriceOptions } = await import('./logic')
+    const o = defaultPriceOptions('2026-12-04')
+    const cells = priceRow(req({ serial: '22890', prefix: '10400' }), { barcodePrefix: '' }, o)
+    expect(cells.length).toBe(PRICE_COLS.length)
+    expect(cells).toEqual(['', '시험 노트', '10400-22890', '8801237228906', 'EA', '2026-12-04', 'KRW', '', '1000', '50', '500', '48'])
+    expect(barcodeOf(req({ serial: '', state: 'requested' }), {})).toBe('')
+    expect(priceText([req(), req({ serial: '', state: 'requested' })], {}, o).split('\r\n').filter(Boolean).length).toBe(1)
   })
 })
