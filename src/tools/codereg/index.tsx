@@ -2,12 +2,13 @@
 // 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
 // 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { BookOpenCheck, CheckCheck, ClipboardCopy, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
+import { BookOpenCheck, CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, ListChecks, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
-import { Badge, Button, Callout, Checkbox, Dialog, EmptyState, Field, NumberInput, Segmented, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
+import { Badge, Button, Callout, Checkbox, Dialog, Dropzone, EmptyState, Field, NumberInput, Segmented, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
 import { Hi } from '../poreq/Hi'
+import { buildBulkTemplate, parseBulk, type BulkRow } from './bulk'
 import {
   barcodeOf,
   blankRequest,
@@ -45,6 +46,7 @@ interface Data {
   me: Me
 }
 type View = 'list' | 'form' | 'settings' | 'admin'
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
 const day = (iso: string) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '')
@@ -216,6 +218,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [copied, setCopied] = useState<{ list: CodeRequest[]; approved: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [bulkOpen, setBulkOpen] = useState(false)
   const rows = useMemo(
     () =>
       data.requests
@@ -289,13 +292,42 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           새 의뢰
         </Button>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="ghost"
+          icon={FileSpreadsheet}
+          onClick={async () => {
+            try {
+              downloadBlob(new Blob([await buildBulkTemplate()], { type: XLSX_TYPE }), '코드등록_대량등록_양식.xlsx')
+            } catch (e) {
+              toast.error(errText(e))
+            }
+          }}
+        >
+          엑셀 양식 받기
+        </Button>
+        <Button icon={FileUp} onClick={() => setBulkOpen(true)}>
+          대량등록
+        </Button>
+        <span className="text-xs text-muted">양식에 여러 품목을 적어 [대량등록]으로 올리면 한꺼번에 등록요청됩니다.</span>
+      </div>
       {issuer && (
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" icon={Stamp} loading={busy} onClick={approve} disabled={!selReq.length}>
             승인(번호 발행){selReq.length ? ` ${selReq.length}건` : ''}
           </Button>
+          <Button
+            variant="ghost"
+            icon={ListChecks}
+            onClick={() => {
+              setFilter('done')
+              setPicked(new Set(data.requests.filter((r) => r.state === 'done' && matches(r, q)).map((r) => r.id)))
+            }}
+          >
+            등록완료 모두 고르기
+          </Button>
           <Button icon={ClipboardCopy} onClick={() => copyList(selDone, false)} disabled={!selDone.length}>
-            ERP 붙여넣기용 복사{selDone.length ? ` (${selDone.length})` : ''}
+            선택한 코드 ERP 붙여넣기용 복사{selDone.length ? ` (${selDone.length}건)` : ''}
           </Button>
           <Button
             variant="ghost"
@@ -368,6 +400,16 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           {!rows.length && <p className="px-3 py-6 text-center text-sm text-muted">조건에 맞는 의뢰서가 없습니다.</p>}
         </div>
       )}
+      {bulkOpen && (
+        <BulkDialog
+          onClose={() => setBulkOpen(false)}
+          onDone={(rs) => {
+            onMerge(rs)
+            setBulkOpen(false)
+            setFilter('requested')
+          }}
+        />
+      )}
       {copied && <CopiedDialog list={copied.list} approved={copied.approved} data={data} onClose={() => setCopied(null)} />}
     </div>
   )
@@ -410,6 +452,122 @@ function CopiedDialog({ list, approved, data, onClose }: { list: CodeRequest[]; 
           </ul>
         </Callout>
       )}
+    </Dialog>
+  )
+}
+
+/** 대량등록 — 엑셀 양식을 올려 미리 보고, 필수 항목이 다 찬 줄만 한꺼번에 등록요청 */
+function BulkDialog({ onClose, onDone }: { onClose: () => void; onDone: (rs: CodeRequest[]) => void }) {
+  const [file, setFile] = useState<string | null>(null)
+  const [rows, setRows] = useState<BulkRow[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ok = rows?.filter((r) => !r.error) ?? []
+  const bad = rows?.filter((r) => r.error) ?? []
+  const read = async (f: File) => {
+    setErr(null)
+    setRows(null)
+    setFile(f.name)
+    try {
+      const XLSX = await import('xlsx')
+      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: false })
+      const name = wb.SheetNames.find((n) => n === '대량등록') ?? wb.SheetNames[0]
+      const sheet = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: true, defval: null })
+      const out = parseBulk(sheet)
+      if (out.error) setErr(out.error)
+      else if (!out.rows.length) setErr('적힌 품목이 없습니다. ‘대량등록’ 시트의 2행부터 적어 주세요.')
+      else setRows(out.rows)
+    } catch {
+      setErr('엑셀 파일을 읽지 못했습니다.')
+    }
+  }
+  const send = async () => {
+    if (!ok.length) return
+    if (!confirm(`${ok.length}건을 등록요청할까요?${bad.length ? `\n빠진 항목이 있는 ${bad.length}줄은 빼고 보냅니다.` : ''}\n보낸 뒤에는 직접 고칠 수 없습니다.`)) return
+    setBusy(true)
+    try {
+      const out = await api<{ requests: CodeRequest[] }>('/codereg/bulk', { method: 'POST', body: { requests: ok.map((r) => r.input) } })
+      toast.success(`${out.requests.length}건을 등록요청했습니다. 발행 담당자가 승인하면 품번이 나옵니다.`)
+      onDone(out.requests)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="xl"
+      title="대량등록"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            닫기
+          </Button>
+          <Button variant="primary" icon={Send} loading={busy} disabled={!ok.length} onClick={send}>
+            {ok.length ? `${ok.length}건 등록요청 보내기` : '등록요청 보내기'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Dropzone
+          compact={Boolean(rows)}
+          accept=".xlsx,.xls"
+          multiple={false}
+          paste={false}
+          icon={FileUp}
+          title={file ? `다른 파일 고르기 (지금: ${file})` : '[파일 선택]을 눌러 대량등록 엑셀을 고르거나, 이 칸에 파일을 끌어다 놓으세요'}
+          hint="[엑셀 양식 받기]로 받은 양식에 적은 파일 · 한 번에 500건까지"
+          onFiles={(fs) => fs[0] && void read(fs[0])}
+        />
+        {err && <Callout tone="danger">{err}</Callout>}
+        {rows && (
+          <>
+            <p className="text-sm text-ink-2">
+              모두 <b>{rows.length}</b>줄 · 보낼 수 있음 <b className="text-brand">{ok.length}</b>줄
+              {bad.length > 0 && (
+                <>
+                  {' '}
+                  · 고쳐야 함 <b className="text-danger">{bad.length}</b>줄(엑셀에서 고쳐 다시 올리거나, 빼고 보내기)
+                </>
+              )}
+            </p>
+            <div className="max-h-[50dvh] overflow-auto rounded-lg border border-line">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-paper text-left text-xs text-muted">
+                  <tr>
+                    {['엑셀 줄', '품번 앞자리', '제품명', '소비자가', '출고율(1)', '용도', '자산구분', '등급', '확인'].map((h) => (
+                      <th key={h} className="px-2 py-1.5 font-semibold whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.row} className={clsx('border-t border-line/70', r.error && 'bg-danger-soft/40')}>
+                      <td className="num px-2 py-1">{r.row}</td>
+                      <td className="num px-2 py-1">{r.input.prefix}</td>
+                      <td className="max-w-60 truncate px-2 py-1" title={r.input.name}>
+                        {r.input.name}
+                      </td>
+                      <td className="num px-2 py-1 text-right">{fmt(r.input.price)}</td>
+                      <td className="num px-2 py-1 text-right">{r.input.outRate1 ?? ''}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">{labelOf('usage', r.input.usage)}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">{labelOf('asset', r.input.asset)}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">{labelOf('grade', r.input.grade)}</td>
+                      <td className={clsx('px-2 py-1 text-xs', r.error ? 'text-danger' : 'text-brand')}>{r.error ?? '보낼 수 있음'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
     </Dialog>
   )
 }
