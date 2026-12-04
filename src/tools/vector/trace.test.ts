@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backgroundIndex, buildEps, buildSvg, outputName, workingSize } from './output'
+import { backgroundIndex, buildSvg, outputName, workingSize } from './output'
 import { DEFAULT_TRACE, findCorners, labelRegions, mergeSmallRegions, reverseSegs, traceImage, type Contour, type RasterInput } from './trace'
 
 /** 그리기 함수로 RGBA 이미지 만들기 */
@@ -178,13 +178,6 @@ describe('출력', () => {
     const red = res.shapes.find((s) => res.palette[s.color].g < 100)!.color
     const svg = buildSvg(res, { recolor: { [red]: '#00ff00' }, hidden: [], gapFill: true }, { width: 60, height: 40, scale: 1 })
     expect(svg).toContain('fill="#00ff00" stroke="#00ff00"')
-  })
-
-  it('EPS 머리말과 경로', () => {
-    const eps = buildEps(res, look, { width: 60, height: 40, scale: 1 })
-    expect(eps.startsWith('%!PS-Adobe-3.0 EPSF-3.0')).toBe(true)
-    expect(eps).toContain('%%BoundingBox: 0 0 60 40')
-    expect(eps).toContain('moveto')
   })
 
   it('파일 이름·작업 크기', () => {

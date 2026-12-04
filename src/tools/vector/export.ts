@@ -1,6 +1,6 @@
 // 브라우저에서만 쓰는 부분: 작업 이미지 만들기, PDF·PNG 저장.
 import { canvasToBlob, ctx2d, isCanvasSizeSafe, loadImageElement, makeCanvas, resizeCanvas } from '@/lib/image'
-import { buildEps, buildSvg, colorOf, contourToD, gapWidth, visibleShapes, workingSize, type Look, type OutSize, type VectorFormat } from './output'
+import { buildSvg, colorOf, contourToD, gapWidth, visibleShapes, workingSize, type Look, type OutSize, type VectorFormat } from './output'
 import type { RasterInput, TraceResult } from './trace'
 
 /** 원본 캔버스 → 변환에 쓸 크기의 RGBA */
@@ -66,7 +66,6 @@ export async function renderPng(svg: string, size: OutSize, pngScale: number): P
 
 export async function exportVector(result: TraceResult, look: Look, size: OutSize, format: VectorFormat, pngScale: number): Promise<Blob> {
   if (format === 'svg') return new Blob([buildSvg(result, look, size)], { type: 'image/svg+xml' })
-  if (format === 'eps') return new Blob([buildEps(result, look, size)], { type: 'application/postscript' })
   if (format === 'pdf') return buildPdf(result, look, size)
   // 일러스트레이터는 PDF 호환 .ai 를 그대로 연다(Illustrator CS 이후 .ai 의 기본 구조가 PDF)
   if (format === 'ai') return new Blob([await (await buildPdf(result, look, size)).arrayBuffer()], { type: 'application/illustrator' })

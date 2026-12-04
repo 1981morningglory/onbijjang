@@ -1,4 +1,4 @@
-// 변환 결과(TraceResult)를 SVG·EPS 글자로, 그리고 파일 이름 규칙.
+// 변환 결과(TraceResult)를 SVG 글자로, 그리고 파일 이름 규칙.
 import type { Contour, PaletteColor, TraceResult } from './trace'
 
 export interface Look {
@@ -94,39 +94,8 @@ export function buildSvg(result: TraceResult, look: Look, size: OutSize): string
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">\n${paths.join('\n')}\n</svg>\n`
 }
 
-/** EPS(PostScript). 일러스트레이터·코렐에서 열린다. */
-export function buildEps(result: TraceResult, look: Look, size: OutSize): string {
-  const W = Math.round(size.width)
-  const H = Math.round(size.height)
-  const s = (v: number) => r2(v * size.scale)
-  const lines = [
-    '%!PS-Adobe-3.0 EPSF-3.0',
-    `%%BoundingBox: 0 0 ${W} ${H}`,
-    `%%HiResBoundingBox: 0 0 ${W} ${H}`,
-    '%%Creator: onbijjang vector',
-    '%%EndComments',
-    'gsave',
-    `0 ${H} translate 1 -1 scale`,
-    '1 setlinejoin',
-    `${r2(gapWidth(size))} setlinewidth`,
-  ]
-  for (const shape of visibleShapes(result, look)) {
-    const hex = colorOf(result.palette, look, shape.color)
-    const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4))
-    lines.push(`${r} ${g} ${b} setrgbcolor`, 'newpath')
-    for (const c of shape.contours) {
-      lines.push(`${s(c.start[0])} ${s(c.start[1])} moveto`)
-      for (const seg of c.segs) lines.push(seg.t === 'L' ? `${s(seg.p[0])} ${s(seg.p[1])} lineto` : `${seg.p.map(s).join(' ')} curveto`)
-      lines.push('closepath')
-    }
-    lines.push(look.gapFill ? 'gsave fill grestore stroke' : 'fill')
-  }
-  lines.push('grestore', 'showpage', '%%EOF', '')
-  return lines.join('\n')
-}
-
 /** ai: 일러스트레이터가 여는 PDF 호환 파일(내용은 PDF, 확장자만 .ai) */
-export type VectorFormat = 'svg' | 'ai' | 'pdf' | 'eps' | 'png'
+export type VectorFormat = 'ai' | 'svg' | 'pdf' | 'png'
 
 export function outputName(base: string, format: VectorFormat, pngScale = 1): string {
   return format === 'png' ? `${base}_벡터${pngScale > 1 ? `_${pngScale}x` : ''}.png` : `${base}_벡터.${format}`

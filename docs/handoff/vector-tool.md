@@ -16,8 +16,8 @@
 
 - 브랜치 `claude/vector-tool`, PR #92 열림(아직 merge 안 함). merge 하면 Railway 가 자동 배포.
 - `tsc --noEmit` 통과, `vitest` 전체 통과(이 도구 테스트 19개), `vite build` 통과.
-- 헤드리스 크롬(Playwright)으로 끝까지 확인: 파일 넣기 → 변환 → SVG·PDF·EPS·PNG 저장 → 배경색 빼기, 콘솔 오류 없음, 375px 폭 가로 스크롤 없음.
-- 확인 못 한 것: EPS·AI 를 실제 일러스트레이터에서 열어 보기(구조만 확인), 실사용 로고 다수로 품질 비교.
+- 헤드리스 크롬(Playwright)으로 끝까지 확인: 파일 넣기 → 변환 → SVG·PDF·EPS·PNG 저장(2026-12-04 이후 EPS 는 빼고 AI 를 맨 앞에 둠) → 배경색 빼기, 콘솔 오류 없음, 375px 폭 가로 스크롤 없음.
+- 확인 못 한 것: AI 를 실제 일러스트레이터에서 열어 보기(구조만 확인), 실사용 로고 다수로 품질 비교.
 
 ### 2026-12-04 2차 작업(품질 개선 + AI 형식)
 
@@ -42,7 +42,7 @@
 | 파일 | 역할 |
 |---|---|
 | `src/tools/vector/trace.ts` | 변환 엔진(순수 함수, 브라우저·워커·테스트 공용) |
-| `src/tools/vector/output.ts` | 결과 → SVG·EPS 글자, 색 바꾸기/빼기(Look), 배경색 판단, 파일 이름, 작업 크기 |
+| `src/tools/vector/output.ts` | 결과 → SVG 글자, 색 바꾸기/빼기(Look), 배경색 판단, 파일 이름, 작업 크기 |
 | `src/tools/vector/export.ts` | 브라우저 전용: 작업 이미지 만들기(`prepareRaster`), PDF(pdf-lib)·PNG 저장 |
 | `src/tools/vector/vector.worker.ts` | Web Worker. `traceImage` 실행, 진행률 전송. 취소 = 워커 종료 |
 | `src/tools/vector/index.tsx` | 화면(ToolLayout + 설정 패널) |
@@ -63,7 +63,7 @@
    - `buildRun`: 모서리 사이는 변의 가운데 점 + 3회 다듬기(양 끝 고정).
    - `fitCubic`: Schneider 방식 3차 베지어(최소제곱 + 뉴턴 재매개변수화 + 최대 오차 지점에서 분할). 오차 `tolerance` 의 0.9배 안이면 선분 하나.
    - 열린 체인 양 끝(분기점)은 이웃과 공유하므로 절대 움직이지 않는다.
-6. **결과**: 색마다 `ColorShape { color, contours[], regions }`, 넓은 색부터. 외곽과 구멍은 회전 방향이 반대라 **nonzero 채우기**로 구멍이 뚫림(그래서 PDF·EPS 에서도 그대로 동작).
+6. **결과**: 색마다 `ColorShape { color, contours[], regions }`, 넓은 색부터. 외곽과 구멍은 회전 방향이 반대라 **nonzero 채우기**로 구멍이 뚫림(그래서 PDF·AI 에서도 그대로 동작).
 
 좌표는 작업 이미지 기준. 출력 때 `OutSize.scale` 을 곱해 원본 크기로. 작업 크기(`workingSize`): 긴 변을 디테일 값(1000/1600/2400) 이하로 줄이고, 600px 미만 작은 그림은 최대 4배 키움.
 

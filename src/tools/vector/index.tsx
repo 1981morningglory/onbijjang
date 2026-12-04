@@ -43,7 +43,7 @@ const DEFAULT_SETTINGS: Settings = {
   detail: 'normal',
   removeBg: false,
   gapFill: true,
-  format: 'svg',
+  format: 'ai',
   pngScale: 2,
 }
 
@@ -59,17 +59,19 @@ interface Output {
   size: OutSize
 }
 
-const FORMAT_LABEL: Record<VectorFormat, string> = { svg: 'SVG', ai: 'AI', pdf: 'PDF', eps: 'EPS', png: 'PNG' }
+const FORMATS: readonly VectorFormat[] = ['ai', 'svg', 'pdf', 'png']
+const FORMAT_LABEL: Record<VectorFormat, string> = { ai: 'AI', svg: 'SVG', pdf: 'PDF', png: 'PNG' }
 const FORMAT_HINT: Record<VectorFormat, string> = {
-  svg: '웹·피그마·일러스트레이터에서 바로 열고 고칠 수 있습니다.',
   ai: '일러스트레이터 파일(.ai). 더블클릭하면 일러스트레이터에서 열려 도형을 바로 고칠 수 있습니다.',
+  svg: '웹·피그마·일러스트레이터에서 바로 열고 고칠 수 있습니다.',
   pdf: '인쇄소 전달용. 일러스트레이터에서 열면 도형을 고칠 수 있습니다.',
-  eps: '일러스트레이터·코렐드로우 등 예전 프로그램용입니다.',
   png: '벡터로 다듬은 결과를 원하는 크기의 이미지로 저장합니다.',
 }
 
 export default function VectorTool() {
-  const [settings, setSettings] = usePersistentState<Settings>('onbijjang:vector:settings', DEFAULT_SETTINGS)
+  const [saved, setSettings] = usePersistentState<Settings>('onbijjang:vector:settings', DEFAULT_SETTINGS)
+  // 예전에 저장한 형식(EPS 등)이 지금 목록에 없으면 AI 로
+  const settings = FORMATS.includes(saved.format) ? saved : { ...saved, format: 'ai' as const }
   const set = (patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch }))
   const [src, setSrc] = useState<Source | null>(null)
   const [loading, setLoading] = useState(false)
@@ -337,7 +339,7 @@ export default function VectorTool() {
           block
           value={settings.format}
           onValue={(format) => set({ format })}
-          options={(['svg', 'ai', 'pdf', 'eps', 'png'] as const).map((f) => ({ value: f, label: FORMAT_LABEL[f] }))}
+          options={FORMATS.map((f) => ({ value: f, label: FORMAT_LABEL[f] }))}
         />
         <p className="-mt-1 text-sm text-muted">{FORMAT_HINT[settings.format]}</p>
         {settings.format === 'png' && (

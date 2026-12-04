@@ -74,8 +74,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     id: 'vector', group: 'image', title: '벡터 변환',
-    summary: '깨진 로고·아이콘을 확대해도 선명한 SVG·PDF·EPS 벡터로',
-    keywords: ['벡터', 'svg', '벡터화', '로고', '아이콘', '트레이싱', '일러스트', 'eps', 'pdf', 'ai', '깨진로고', '선명하게', '오픈벡터', 'openvector'],
+    summary: '깨진 로고·아이콘을 확대해도 선명한 AI·SVG·PDF 벡터로',
+    keywords: ['벡터', 'svg', '벡터화', '로고', '아이콘', '트레이싱', '일러스트', 'ai', 'pdf', '깨진로고', '선명하게', '오픈벡터', 'openvector'],
     icon: PenTool, art: 'vector', local: true, accepts: ['image'],
     component: lazy(() => import('@/tools/vector')),
   },
