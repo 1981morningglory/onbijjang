@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
-import { Barcode, Blend, Landmark, Calculator, Camera, Carrot, Clapperboard, ClipboardCheck, ClipboardList, Crop, Download, Eraser, FilePenLine, FileText, Files, Film, Gavel, Gift, ListChecks, Grid3x3, Image as ImageIcon, Images, LayoutTemplate, Megaphone, MonitorPlay, NotebookPen, Package, PenLine, QrCode, ReceiptText, Rocket, Scale, Scissors, ShoppingBag, ShoppingCart, Signature, Sparkles, Store, Tags, Trophy, type LucideIcon } from 'lucide-react'
+import { Barcode, Blend, Landmark, Calculator, Camera, Carrot, Clapperboard, ClipboardCheck, ClipboardList, Crop, Download, Eraser, FilePenLine, FileText, Files, Film, Gavel, Gift, ListChecks, Grid3x3, Image as ImageIcon, Images, LayoutTemplate, Megaphone, MonitorPlay, NotebookPen, Package, PenLine, QrCode, ReceiptText, Rocket, Scale, Scissors, ShoppingBag, ShoppingCart, Signature, Sparkles, Stamp, Store, Tags, Trophy, type LucideIcon } from 'lucide-react'
 
 export type GroupId = 'image' | 'video' | 'doc' | 'fees' | 'sns' | 'life'
 
@@ -194,6 +194,13 @@ export const TOOLS: ToolDef[] = [
     keywords: ['사무', '사무업무', '자금수지', '자금수지계획', '수금', '지출', '계획서', '정산', '일반매입계정', '공제금액계정', '상계', '대사', '쿠팡', '로켓배송', '온비'],
     icon: Landmark, art: 'office', local: false, wide: true, roles: ['member', 'staff', 'admin'],
     component: lazy(() => import('@/tools/office')),
+  },
+  {
+    id: 'codereg', group: 'doc', title: '코드등록',
+    summary: '제품코드등록의뢰 — 필수 항목을 채우면 품번 뒤 5자리(아트번호)를 겹치지 않게 발행하고, ERP 코드등록 화면에 그대로 붙여 넣기',
+    keywords: ['코드', '코드등록', '제품코드', '품번', '아트번호', '일련번호', '등록의뢰', '제품등록', 'ERP', '붙여넣기', '바코드', '온비'],
+    icon: Stamp, art: 'codereg', local: false, wide: true, roles: ['member', 'staff', 'admin'],
+    component: lazy(() => import('@/tools/codereg')),
   },
   {
     id: 'quote', group: 'doc', title: '견적서·거래명세서',
