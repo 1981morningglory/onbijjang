@@ -200,7 +200,11 @@ export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
   if (cls?.codes.length === 3) {
     ;[v.품목분류1Cd, v.품목분류2Cd, v.품목분류3Cd] = cls.codes
     ;[v.품목분류1, v.품목분류2, v.품목분류3] = cls.names
-  } else warnings.push(`품번 앞자리 ${r.prefix}의 품목분류를 아직 모릅니다(ERP에서 직접 골라 주세요).`)
+  } else {
+    // 품목분류1은 품번 맨 앞 숫자(예: 65070 → 6). 2·3은 ERP에서 고른다.
+    v.품목분류1 = r.prefix.slice(0, 1)
+    warnings.push(`품번 앞자리 ${r.prefix}: 품목분류1에 ‘${v.품목분류1}’을 넣었습니다. 품목분류2·3은 ERP에서 골라 주세요.`)
+  }
   for (const [nameCol, idCol, name] of [['개발담당자', '개발담당자코드', r.devManager], ['영업담당자', '영업담당자코드', r.salesManager], ['생산담당자', '생산담당자코드', r.prodManager]] as const) {
     if (!name) continue
     v[nameCol] = name
