@@ -87,6 +87,10 @@ describe('ERP 붙여넣기 글', () => {
     // 승인 전(번호 없음)은 빼고, 담당자 사번을 모르는 의뢰자 화면에서도 깨지지 않는다
     expect(erpText([req({ serial: '', state: 'requested' })], settings).text).toBe('\r\n')
     expect(erpRow(req(), { classes: {} }).warnings.length).toBe(3)
+    // 모르는 앞자리: 품목분류1에 품번 맨 앞 숫자
+    const bare = erpRow(req({ prefix: '65070' }), { classes: {} }).cells
+    expect(bare[ERP_COLS.indexOf('품목분류1')]).toBe('6')
+    expect(bare[ERP_COLS.indexOf('품목분류2')]).toBe('')
   })
   it('바코드 검사 숫자', () => {
     expect(ean13('400638133393')).toBe('4006381333931')
