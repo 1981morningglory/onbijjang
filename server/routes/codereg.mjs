@@ -198,6 +198,32 @@ export default async function coderegRoutes(app, ctx) {
     res.json({ request: made })
   })
 
+  // 대량등록: 엑셀에서 읽은 여러 장을 한꺼번에(하나라도 필수 항목이 빠지면 아무것도 넣지 않음)
+  app.post('/api/codereg/bulk', requireCode, async (req, res) => {
+    const src = Array.isArray(req.body?.requests) ? req.body.requests : []
+    if (!src.length) return res.status(400).json({ error: '요청할 품목이 없습니다.' })
+    if (src.length > 500) return res.status(400).json({ error: '한 번에 500건까지 요청할 수 있습니다.' })
+    const cleaned = []
+    for (let i = 0; i < src.length; i++) {
+      const { request, error } = cleanRequest(src[i])
+      if (error) return res.status(400).json({ error: `${i + 1}번째 품목 — ${error}` })
+      cleaned.push(request)
+    }
+    const made = []
+    await serial(async () => {
+      const day = kst().slice(2, 10).replace(/-/g, '')
+      let seq = list.filter((r) => r.docNo?.includes(`-${day}-`)).length
+      const at = new Date().toISOString()
+      for (const request of cleaned) {
+        seq++
+        made.push({ id: crypto.randomBytes(8).toString('hex'), docNo: `제품등록의뢰-${day}-${String(seq).padStart(3, '0')}`, serial: '', state: 'requested', ...request, createdAt: at, updatedAt: at, createdBy: who(req), updatedBy: who(req), bulk: true })
+      }
+      list.push(...made)
+      await write(FILE, list)
+    })
+    res.json({ requests: made })
+  })
+
   const ID_RE = /^[a-f0-9]{16}$/
   // 고치기: 발행 담당자만(의뢰자는 담당자에게 연락)
   app.put('/api/codereg/item/:id', requireCode, requireIssuer, async (req, res) => {
