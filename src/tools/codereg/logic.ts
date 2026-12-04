@@ -1,0 +1,219 @@
+// 코드등록 — 제품코드등록의뢰 자료 모양과 ERP 붙여넣기 글 만들기.
+// ERP 그리드는 복사할 때와 같은 모양(행 번호 자리 빈 칸 + 136칸, 드롭다운은 ‘글자 + 공백 50칸 + 코드’, 체크박스 0/1)이면 붙여넣기를 받는다.
+import { NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
+
+export { NO_GRADE, OPTIONS }
+export type { OptionKey }
+
+export interface ErpExtra {
+  site: string
+  status: string
+  salesGrade: string
+  engName: string
+  engShort: string
+  /** 규격(바코드번호). 비우면 바코드 앞자리 설정으로 자동 */
+  barcode: string
+  purchase: string
+  issue: string
+  vat: string
+}
+export interface CodeRequestInput {
+  prefix: string
+  name: string
+  ct: number | null
+  ib: number | null
+  plasticG: number | null
+  price: number | null
+  outRate1: number | null
+  outPrice1: number | null
+  realRate2: number | null
+  production: string
+  origin: string
+  usage: string
+  asset: string
+  grade: string
+  oldCode: string
+  memo: string
+  moq: number | null
+  logiBarcode: string
+  prodManager: string
+  salesManager: string
+  devManager: string
+  erp: ErpExtra
+}
+export type CodeState = 'issued' | 'done' | 'cancelled'
+export interface Person {
+  id: string | null
+  name: string
+}
+export interface CodeRequest extends CodeRequestInput {
+  id: string
+  docNo: string
+  serial: string
+  state: CodeState
+  createdAt: string
+  updatedAt: string
+  createdBy: Person
+  updatedBy: Person
+  stateAt?: string
+  stateBy?: Person
+}
+export interface CodeSettings {
+  nextSerial: number | null
+  upcoming: number | null
+  barcodePrefix: string
+  people: Record<string, string>
+  classes: Record<string, { codes: string[]; names: string[] }>
+  usedCount: number
+  maxUsed: number
+  maxIssued: number
+}
+
+export const STATE_LABEL: Record<CodeState, string> = { issued: 'ERP 대기', done: 'ERP 등록완료', cancelled: '취소' }
+
+export function blankRequest(): CodeRequestInput {
+  return {
+    prefix: '',
+    name: '',
+    ct: null,
+    ib: null,
+    plasticG: null,
+    price: null,
+    outRate1: null,
+    outPrice1: null,
+    realRate2: null,
+    production: '',
+    origin: '',
+    usage: '',
+    asset: '',
+    grade: '',
+    oldCode: '',
+    memo: '',
+    moq: null,
+    logiBarcode: '',
+    prodManager: '',
+    salesManager: '',
+    devManager: '',
+    erp: { site: '01', status: '1', salesGrade: '', engName: '', engShort: '', barcode: '', purchase: '1', issue: '4', vat: '0' },
+  }
+}
+/** 저장된 의뢰서에서 입력 부분만(고치기·복사해서 새로) */
+export function inputOf(r: CodeRequest | CodeRequestInput): CodeRequestInput {
+  const b = blankRequest()
+  const out = {} as Record<string, unknown>
+  for (const k of Object.keys(b) as (keyof CodeRequestInput)[]) out[k] = k === 'erp' ? { ...b.erp, ...r.erp } : (r[k] ?? b[k])
+  return out as unknown as CodeRequestInput
+}
+
+export const labelOf = (key: OptionKey, code: string) => (key === 'grade' && code === NO_GRADE ? '선택안함' : (OPTIONS[key].find(([, c]) => c === code)?.[0] ?? ''))
+export const partNo = (r: { prefix: string; serial: string }) => `${r.prefix}-${r.serial}`
+/** 출고가 = 소비자가 × 출고율 */
+export const calcOutPrice = (price: number | null, rate: number | null) => (price != null && rate != null ? Math.round((price * rate) / 100) : null)
+
+/** EAN-13 바코드(앞 12자리 + 검사 숫자) */
+export function ean13(body12: string): string {
+  if (!/^\d{12}$/.test(body12)) return ''
+  const sum = [...body12].reduce((s, d, i) => s + Number(d) * (i % 2 ? 3 : 1), 0)
+  return body12 + ((10 - (sum % 10)) % 10)
+}
+export const barcodeOf = (r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix'>) => r.erp.barcode || (s.barcodePrefix ? ean13(s.barcodePrefix + r.serial) : '')
+
+// ── ERP 136칸 ─────────────────────────────────────────
+const SP50 = ' '.repeat(50)
+const combo = (label: string, code: string) => `${label}${SP50}${code}`
+const comboOf = (key: OptionKey, code: string) => (code && code !== NO_GRADE ? combo(labelOf(key, code), code) : SP50)
+const n = (v: number | null, d: number, comma = false) => {
+  const x = v ?? 0
+  return comma ? x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : x.toFixed(d)
+}
+
+/** ERP 코드등록 그리드의 칸 이름(맨 앞은 행 번호 자리) — 붙여넣기 순서 */
+export const ERP_COLS = [
+  '', '選', '품목코드', '관리사업장', '품번', '품명', '자산구분', '상태', '소비자가', '물류바코드', '판매등급', '영문명', '영문약명', '규격(바코드번호)', '등급', 'HSNOCd', 'HSNO', '화폐Cd', '화폐', '단가',
+  '재고단위Cd', '재고단위', '기본BOM단위Cd', '기본BOM단위', '기본구매단위Cd', '기본구매단위', '기본판매단위Cd', '기본판매단위', '평균조달일수', '구매판단기준', '내외자구분', '불출구분', '안전재고수량', '적정발주수량', '검사여부',
+  'Box가로(폭)', 'Box가로단위Cd', 'Box가로단위', 'Box세로(길이)', 'Box세로단위Cd', 'Box세로단위', 'Box높이(두께)', 'Box높이단위Cd', 'Box높이단위', 'Gross-Wt', 'Net-Wt', 'Net-Wt단위Cd', 'Net-Wt단위', '색상Cd', '색상',
+  '부서Cd', '부서', '담당자Id', '담당자', '품목분류1Cd', '품목분류2Cd', '품목분류3Cd', '품목분류4', '사내Loss율', '외주Loss율', '수불관리 여부', '재고관리 여부', '단가에 부가세 포함여부', '부가세 구분', '부가세율',
+  '공정관리방법', '공정ASSY코드자동부여', '독립생산여부', '생산계획수립여부', 'SerlNo식별코드', '기본창고Cd', '기본창고', '구매처(상품)Cd', '구매처(상품)', 'MakerCd', 'Maker', '관세율', 'Option품목여부', '원산지', '특성',
+  '등록자Id', '등록자', '등록일', '수정자Id', '수정자', '수정일', '반제품차수', '대체품목코드', '대체품명', '대체품번', '대체규격', '구매그룹', '기본Lot수량', '기본Lot생산소요일수', '생산시작일계산기준',
+  'SearchKey', 'Initial', 'ModelNum', '구매기준단가단위 적용여부', '그룹품목여부', '구매기준단가단위Cd', '구매기준단가단위', 'MOQ', '구매간격수량', 'RollUnitYN', '판매기준단가단위 적용여부', '판매기준단가단위Cd', '판매기준단가단위',
+  '유통기한', '유통기한구분', '반제품구분', '생산유형구분', '생산사양', 'LotNo관리함', 'SerialNo관리함', 'SerialNo자동증가자릿수', '수주시 구매의뢰 자동생성', '단가에부가세포함(구매)', '수탁구분', '소요량계산방식', '구매방식', 'Location',
+  '개발담당자', '개발담당자코드', '영업담당자', '영업담당자코드', '생산담당자', '생산담당자코드', 'InBox 수량', 'C/T 수량', '플라스틱무게', 'CBM', '용도', '품목분류1', '품목분류2', '품목분류3',
+] as const
+export type ErpCol = (typeof ERP_COLS)[number]
+
+/** 앱에서 채우지 않는 칸의 기본값(ERP 신규 등록 때 늘 같은 값) */
+const DEFAULTS: Partial<Record<ErpCol, string>> = {
+  選: '0',
+  단가: '0.00',
+  재고단위Cd: '001', 재고단위: 'EA', 기본BOM단위Cd: '001', 기본BOM단위: 'EA', 기본구매단위Cd: '001', 기본구매단위: 'EA', 기본판매단위Cd: '001', 기본판매단위: 'EA',
+  평균조달일수: '0', 내외자구분: SP50, 안전재고수량: '0.00', 적정발주수량: '0.00', 검사여부: '0',
+  'Box가로(폭)': '0.00000', 'Box세로(길이)': '0.00000', 'Box높이(두께)': '0.00000', 'Gross-Wt': '0.00000', 'Net-Wt': '0.00000',
+  사내Loss율: '0.00000', 외주Loss율: '0.00000', '수불관리 여부': '0', '재고관리 여부': '0', '단가에 부가세 포함여부': '1', 부가세율: '10.00000',
+  공정관리방법: SP50, 공정ASSY코드자동부여: '0', 독립생산여부: '0', 생산계획수립여부: '0', 관세율: '0.00000', Option품목여부: '0',
+  구매그룹: SP50, 기본Lot수량: '0.00', 기본Lot생산소요일수: '0.00000', 생산시작일계산기준: SP50, '구매기준단가단위 적용여부': '0', 그룹품목여부: '0',
+  구매간격수량: '0.00', RollUnitYN: '0', '판매기준단가단위 적용여부': '0', 유통기한: '0', 유통기한구분: combo('일', '1'), 생산유형구분: SP50, 생산사양: SP50,
+  LotNo관리함: '0', SerialNo관리함: '0', SerialNo자동증가자릿수: '0', '수주시 구매의뢰 자동생성': '0', '단가에부가세포함(구매)': '0', 구매방식: SP50, Location: SP50,
+  플라스틱무게: '0.000', CBM: '0.000',
+}
+
+export interface ErpRow {
+  cells: string[]
+  warnings: string[]
+}
+/** 의뢰서 한 장 → ERP 그리드 한 줄(137칸이 아니라 행 번호 자리 포함 136칸) */
+export function erpRow(r: CodeRequest, s: Pick<CodeSettings, 'barcodePrefix' | 'people' | 'classes'>): ErpRow {
+  const warnings: string[] = []
+  const v: Partial<Record<ErpCol, string>> = { ...DEFAULTS }
+  v.관리사업장 = comboOf('site', r.erp.site)
+  v.품번 = partNo(r)
+  v.품명 = r.name
+  v.자산구분 = comboOf('asset', r.asset)
+  v.상태 = comboOf('status', r.erp.status)
+  v.소비자가 = String(r.price ?? 0)
+  v.물류바코드 = r.logiBarcode
+  v.판매등급 = r.erp.salesGrade
+  v.영문명 = r.erp.engName
+  v.영문약명 = r.erp.engShort
+  v['규격(바코드번호)'] = barcodeOf(r, s)
+  v.등급 = comboOf('grade', r.grade)
+  v.구매판단기준 = comboOf('purchase', r.erp.purchase)
+  v.불출구분 = comboOf('issue', r.erp.issue)
+  v['부가세 구분'] = comboOf('vat', r.erp.vat)
+  v.원산지 = r.origin
+  v.MOQ = n(r.moq, 2, true)
+  v['InBox 수량'] = String(r.ib ?? 0)
+  v['C/T 수량'] = n(r.ct, 0, true)
+  if (r.plasticG != null) v.플라스틱무게 = n(r.plasticG, 3)
+  v.용도 = comboOf('usage', r.usage)
+  const cls = s.classes[r.prefix]
+  if (cls) {
+    ;[v.품목분류1Cd, v.품목분류2Cd, v.품목분류3Cd] = cls.codes
+    ;[v.품목분류1, v.품목분류2, v.품목분류3] = cls.names
+  } else warnings.push(`품번 앞자리 ${r.prefix}의 품목분류를 아직 모릅니다(ERP에서 직접 골라 주세요).`)
+  for (const [nameCol, idCol, name] of [['개발담당자', '개발담당자코드', r.devManager], ['영업담당자', '영업담당자코드', r.salesManager], ['생산담당자', '생산담당자코드', r.prodManager]] as const) {
+    if (!name) continue
+    v[nameCol] = name
+    const id = s.people[name]
+    if (id) v[idCol] = id
+    else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
+  }
+  if (!v['규격(바코드번호)']) warnings.push('규격(바코드번호)이 비어 있습니다.')
+  return { cells: ERP_COLS.map((c) => v[c] ?? ''), warnings }
+}
+
+/** 여러 장 → 클립보드에 넣을 글(줄 끝 CRLF) */
+export function erpText(list: CodeRequest[], s: Pick<CodeSettings, 'barcodePrefix' | 'people' | 'classes'>) {
+  const rows = list.map((r) => ({ r, ...erpRow(r, s) }))
+  return {
+    text: rows.map((x) => x.cells.map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')).join('\r\n') + '\r\n',
+    warnings: rows.flatMap((x) => x.warnings.map((w) => `${partNo(x.r)} ${x.r.name}: ${w}`)),
+  }
+}
+
+// ── 찾기 ──────────────────────────────────────────────
+const norm = (t: string) => t.toLowerCase().replace(/\s+/g, '')
+export function matches(r: CodeRequest, q: string) {
+  const k = norm(q)
+  if (!k) return true
+  return norm([partNo(r), r.name, r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
+}

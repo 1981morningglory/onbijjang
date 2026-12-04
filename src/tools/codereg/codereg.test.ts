@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { cleanRequest, parseErpText } from '../../../server/lib/codereg.mjs'
+import { blankRequest, calcOutPrice, ean13, ERP_COLS, erpRow, erpText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
+
+// 시험용 가짜 값(실제 회사 자료 아님)
+const filled = (): CodeRequestInput => ({
+  ...blankRequest(),
+  prefix: '12345',
+  name: '시험 노트',
+  ct: 1200,
+  ib: 40,
+  price: 1000,
+  outRate1: 50,
+  outPrice1: 500,
+  realRate2: 48,
+  production: '국내생산',
+  origin: 'KR',
+  usage: 'S4400003',
+  asset: '2',
+  grade: '6',
+  moq: 2400,
+  devManager: '홍길동',
+  salesManager: '김담당',
+})
+const req = (over: Partial<CodeRequest> = {}): CodeRequest => ({
+  ...filled(),
+  id: 'a'.repeat(16),
+  docNo: '제품등록의뢰-261204-001',
+  serial: '00042',
+  state: 'issued',
+  createdAt: '',
+  updatedAt: '',
+  createdBy: { id: 'u1', name: '홍길동' },
+  updatedBy: { id: 'u1', name: '홍길동' },
+  ...over,
+})
+const settings = { barcodePrefix: '1234567', people: { 홍길동: '10000001' }, classes: { 12345: { codes: ['01000001', '01100002', '01200003'], names: ['1.시험', '123. 시험류', '12345. 시험'] } } }
+
+describe('필수 항목', () => {
+  it('빨간 항목이 하나라도 비면 발행하지 않는다', () => {
+    const r = cleanRequest(blankRequest())
+    expect(r.error).toContain('제품명')
+    expect(r.error).toContain('C/T')
+    expect(r.error).toContain('출고율(1)')
+    expect(r.error).toContain('등급')
+    expect(cleanRequest({ ...filled(), prefix: '1234' }).error).toContain('품번 앞 5자리')
+  })
+  it('다 채우면 통과하고, 모르는 드롭다운 값은 버린다', () => {
+    const r = cleanRequest({ ...filled(), usage: 'X', erp: { ...blankRequest().erp, vat: '9' } })
+    expect(r.error).toContain('용도')
+    const ok = cleanRequest(filled())
+    expect(ok.error).toBeUndefined()
+    expect(ok.request?.erp.vat).toBe('0')
+  })
+  it('등급은 ‘선택안함’도 고른 것으로 친다', () => {
+    expect(cleanRequest({ ...filled(), grade: '-' }).error).toBeUndefined()
+    expect(labelOf('grade', '-')).toBe('선택안함')
+  })
+})
+
+describe('ERP 붙여넣기 글', () => {
+  it('행 번호 자리 포함 136칸, 드롭다운은 글자+공백50+코드, 체크박스는 0/1', () => {
+    expect(ERP_COLS.length).toBe(136)
+    const { cells, warnings } = erpRow(req(), settings)
+    expect(cells.length).toBe(136)
+    const at = (c: string) => cells[ERP_COLS.indexOf(c as never)]
+    expect(cells[0]).toBe('')
+    expect(at('選')).toBe('0')
+    expect(at('품번')).toBe('12345-00042')
+    expect(at('자산구분')).toBe(`제품${' '.repeat(50)}2`)
+    expect(at('등급')).toBe(`F${' '.repeat(50)}6`)
+    expect(at('용도')).toBe(`할인점${' '.repeat(50)}S4400003`)
+    expect(at('관리사업장')).toBe(`모닝글로리${' '.repeat(50)}01`)
+    expect(at('내외자구분')).toBe(' '.repeat(50))
+    expect(at('단가에 부가세 포함여부')).toBe('1')
+    expect(at('C/T 수량')).toBe('1,200')
+    expect(at('MOQ')).toBe('2,400.00')
+    expect(at('개발담당자코드')).toBe('10000001')
+    expect(at('품목분류3Cd')).toBe('01200003')
+    expect(at('규격(바코드번호)')).toBe(ean13('123456700042'))
+    expect(warnings).toEqual([expect.stringContaining('김담당')])
+  })
+  it('여러 줄은 CRLF 로, 품목분류를 모르면 알려 준다', () => {
+    const { text, warnings } = erpText([req(), req({ prefix: '99999', serial: '00043' })], settings)
+    expect(text.split('\r\n').length).toBe(3)
+    expect(warnings.some((w) => w.includes('99999') && w.includes('품목분류'))).toBe(true)
+  })
+  it('바코드 검사 숫자', () => {
+    expect(ean13('400638133393')).toBe('4006381333931')
+    expect(ean13('12')).toBe('')
+  })
+})
+
+describe('ERP 자료 배우기', () => {
+  it('앱이 만든 글을 다시 읽으면 번호·분류·사번이 나온다(머리글·행 번호 자리 없어도)', () => {
+    const { text } = erpText([req(), req({ serial: '00050' })], settings)
+    const head = ERP_COLS.join('\t')
+    const got = parseErpText(`${head}\r\n${text}`)
+    expect(got.rows).toBe(2)
+    expect(got.serials).toEqual([42, 50])
+    expect(got.classes['12345']).toEqual(settings.classes['12345'])
+    expect(got.people).toEqual({ 홍길동: '10000001' })
+    const noLead = text.split('\r\n').map((l) => l.replace(/^\t/, '')).join('\r\n')
+    expect(parseErpText(noLead).serials).toEqual([42, 50])
+    expect(parseErpText('아무 글').rows).toBe(0)
+  })
+})
+
+describe('기타', () => {
+  it('출고가 자동 계산, 찾기, 입력 부분 복사', () => {
+    expect(calcOutPrice(1200, 65)).toBe(780)
+    expect(calcOutPrice(null, 65)).toBeNull()
+    expect(matches(req(), '00042')).toBe(true)
+    expect(matches(req(), '시험')).toBe(true)
+    expect(matches(req(), '없는말')).toBe(false)
+    const i = inputOf(req())
+    expect('serial' in i).toBe(false)
+    expect(i.name).toBe('시험 노트')
+  })
+})
