@@ -182,10 +182,10 @@ export const TOOLS: ToolDef[] = [
     component: lazy(() => import('@/tools/orders')),
   },
   {
-    id: 'rocket', group: 'doc', title: '로켓발주입고관리(온비팀전용)',
-    summary: '쿠팡 서플라이어 허브 발주서(CSV)를 열어 센터별 확정·미확정을 요약하고, SKU합계·상품목록(인쇄 양식) 엑셀로 받기',
-    keywords: ['쿠팡', '로켓', '로켓배송', '발주', '발주서', '입고', '서플라이어', '서플라이어허브', 'PO', 'SKU', '물류센터', '미확정', '확정', '상품목록', '온비'],
-    icon: Rocket, art: 'rocket', local: true, wide: true, roles: ['staff', 'admin'],
+    id: 'rocket', group: 'doc', title: '쿠팡로켓 입고,마감관리',
+    summary: '쿠팡 발주서 확정·미확정 요약과 상품목록 엑셀, 입고·반출 자료를 계산서별 ERP 업로드 파일(.xls)로',
+    keywords: ['쿠팡', '로켓', '로켓배송', '발주', '발주서', '입고', '서플라이어', '서플라이어허브', 'PO', 'SKU', '물류센터', '미확정', '확정', '상품목록', '온비', '정산', '마감', '쿠팡정산마감', '반출', '계산서', 'ERP', '업로드', '입고상세내역', '로켓발주입고관리'],
+    icon: Rocket, art: 'rocket', local: false, wide: true, roles: ['staff', 'admin'],
     component: lazy(() => import('@/tools/rocket')),
   },
   {

@@ -1,14 +1,57 @@
-// 로켓발주입고관리(온비팀전용) — 쿠팡 서플라이어 허브 발주서 CSV 를 열어 요약하고, 정해진 양식의 엑셀(SKU합계 + 상품목록)로 받는다.
-// 파일은 브라우저 안에서만 읽는다(서버로 보내지 않음). 마지막으로 연 파일은 이 브라우저에 기억해 두었다가 다시 열 때 복원한다.
+// 쿠팡로켓 입고,마감관리 — 첫 화면 '로켓발주입고관리': 쿠팡 서플라이어 허브 발주서 CSV 를 열어 요약하고, 정해진 양식의 엑셀(SKU합계 + 상품목록)로 받는다.
+// 두 번째 화면 '쿠팡정산마감'은 SettleView.tsx. 발주서 파일은 브라우저 안에서만 읽는다(서버로 보내지 않음). 마지막으로 연 파일은 이 브라우저에 기억해 두었다가 다시 열 때 복원한다.
 import clsx from 'clsx'
-import { ClipboardCopy, FileSpreadsheet, FileUp, Search, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ClipboardCopy, FileSpreadsheet, FileUp, Receipt, Rocket, Search, Trash2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { downloadBlob } from '@/lib/files'
-import { Button, Callout, Dropzone, EmptyState, IconButton, Segmented, Select, Spinner, TextInput, toast } from '@/ui'
+import { Button, Callout, Dropzone, EmptyState, IconButton, Segmented, Select, Spinner, Tabs, TextInput, toast } from '@/ui'
 import { buildExcel } from './excel'
 import { big, decode, ea, filterRows, pct, readPo, skuGroups, summarize, tsv, won, type PoRow, type SkuSort } from './logic'
 
+const SettleView = lazy(() => import('./SettleView'))
+
 const LAST_KEY = 'rocket.po_last'
+const TAB_KEY = 'rocket.tab'
+type Tab = 'po' | 'settle'
+
+/** 쿠팡로켓 입고,마감관리 — 로켓발주입고관리 / 쿠팡정산마감 */
+export default function RocketTool() {
+  const [tab, setTab] = useState<Tab>(() => {
+    try {
+      return localStorage.getItem(TAB_KEY) === 'settle' ? 'settle' : 'po'
+    } catch {
+      return 'po'
+    }
+  })
+  const pick = (t: Tab) => {
+    setTab(t)
+    try {
+      localStorage.setItem(TAB_KEY, t)
+    } catch {
+      // 기억 못 해도 화면은 그대로
+    }
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <Tabs<Tab>
+        label="쿠팡로켓 입고,마감관리"
+        value={tab}
+        onValue={pick}
+        tabs={[
+          { value: 'po', label: '로켓발주입고관리', icon: Rocket },
+          { value: 'settle', label: '쿠팡정산마감', icon: Receipt },
+        ]}
+      />
+      {tab === 'po' ? (
+        <PoView />
+      ) : (
+        <Suspense fallback={<Spinner className="m-6" />}>
+          <SettleView />
+        </Suspense>
+      )}
+    </div>
+  )
+}
 const LIME = '#c8e89a'
 const CORAL = '#ff6f59'
 
@@ -46,7 +89,7 @@ async function copy(text: string, msg: string) {
   }
 }
 
-export default function RocketTool() {
+function PoView() {
   const [data, setData] = useState<Loaded | null>(() => restore())
   const [due, setDue] = useState('')
   const [type, setType] = useState('')
