@@ -359,12 +359,11 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={FileUp} onClick={() => setBulkOpen(true)}>
+        <Button icon={FileUp} onClick={() => setBulkOpen(true)} className="border-brand/50! bg-brand-soft! font-bold text-brand-ink! hover:border-brand!">
           대량등록
         </Button>
         <Button
           icon={Download}
-          className="border-brand/50! bg-brand-soft! font-bold text-brand-ink! hover:border-brand!"
           onClick={async () => {
             try {
               downloadBlob(new Blob([await buildBulkTemplate()], { type: XLSX_TYPE }), '코드등록_대량등록_양식.xlsx')
@@ -430,7 +429,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
         </EmptyState>
       ) : (
         <div className="max-h-[70dvh] overflow-auto rounded-xl border border-line bg-surface">
-          <table className="w-max min-w-full text-sm">
+          <table className="w-max min-w-full text-sm [&_td]:text-center [&_th]:text-center">
             <thead className="sticky top-0 z-10 bg-paper text-left text-xs text-muted shadow-[0_1px_0_var(--color-line)]">
               <tr>
                 {issuer && (
@@ -471,7 +470,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                   {issuer && (
                     <td className="px-2 py-1 whitespace-nowrap">
                       {r.state === 'done' ? (
-                        <span className="flex gap-1">
+                        <span className="flex justify-center gap-1">
                           <Button size="sm" variant={done[`code:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`code:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => copyCode([r], false, true)} title="ERP 코드등록 화면에 붙여 넣을 글 복사">
                             코드등록
                           </Button>
