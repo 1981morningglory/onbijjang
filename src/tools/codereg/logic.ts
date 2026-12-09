@@ -1,8 +1,10 @@
 // 코드등록 — 제품코드등록의뢰 자료 모양과 ERP 붙여넣기 글 만들기.
 // ERP 그리드는 복사할 때와 같은 모양(행 번호 자리 빈 칸 + 136칸, 드롭다운은 ‘글자 + 공백 50칸 + 코드’, 체크박스 0/1)이면 붙여넣기를 받는다.
-import { NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
+import { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
 
-export { NO_GRADE, OPTIONS }
+export { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS }
+/** 상품(자산구분 1)인지 */
+export const isGoods = (r: { asset: string }) => r.asset === GOODS
 export type { OptionKey }
 
 export interface ErpExtra {
@@ -49,7 +51,7 @@ export interface Person {
 export interface CodeRequest extends CodeRequestInput {
   id: string
   docNo: string
-  /** 품번 뒤 5자리 — 발행 담당자가 승인할 때 나온다(그 전에는 빈 글자) */
+  /** 품번 뒤 5자리 — 발행 담당자가 승인할 때 나온다(그 전에는 빈 글자). 제품은 숫자 5자리, 상품은 알파벳 1 + 숫자 4(O2961) */
   serial: string
   state: CodeState
   createdAt: string
@@ -62,9 +64,13 @@ export interface CodeRequest extends CodeRequestInput {
 /** 의뢰자에게는 upcoming·classes(이름만)·peopleNames 만, 발행 담당자에게는 나머지도 */
 export interface CodeSettings {
   upcoming: number | null
+  /** 상품 다음 번호(O2961) */
+  upcomingGoods?: string | null
   classes: Record<string, { codes: string[]; names: string[] }>
   peopleNames: string[]
   nextSerial?: number | null
+  nextGoods?: string | null
+  maxGoodsIssued?: string | null
   barcodePrefix?: string
   people?: Record<string, string>
   usedCount?: number
@@ -127,7 +133,9 @@ export function ean13(body12: string): string {
 /** 회사 바코드 앞 7자리(기본). 발행 설정에서 바꿀 수 있다 */
 export const DEFAULT_BARCODE_PREFIX = '8801237'
 /** 규격(바코드번호): 직접 적은 값이 없으면 앞 7자리 + 일련번호 5자리 + 검사 숫자(EAN-13) */
-export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) => r.erp.barcode || (r.serial ? ean13((s.barcodePrefix || DEFAULT_BARCODE_PREFIX) + r.serial) : '')
+/** 상품은 직접 적은 고유 바코드만(자동으로 만들지 않음) */
+export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) =>
+  r.erp.barcode || (!isGoods(r) && /^\d{5}$/.test(r.serial) ? ean13((s.barcodePrefix || DEFAULT_BARCODE_PREFIX) + r.serial) : '')
 
 // ── ERP 136칸 ─────────────────────────────────────────
 const SP50 = ' '.repeat(50)
@@ -171,8 +179,70 @@ export interface ErpRow {
   cells: string[]
   warnings: string[]
 }
+/** 사람마다 다른 ERP 화면 배치(그 사람이 ERP에서 내려받은 엑셀 머리글 순서). 없으면 기본 배치 */
+export interface ErpLayout {
+  code?: string[]
+  price?: string[]
+}
+
+/** 기본 배치(이 앱의 붙여넣기 순서가 그대로 맞는 ERP 화면)의 엑셀 머리글 순서. 화면에 보이는 칸만 */
+export const BASE_CODE_VISIBLE = [
+  '選', '관리사업장', '품번', '품명', '자산구분', '상태', '소비자가', '물류바코드', '판매등급', '영문명', '영문약명', '규격(바코드번호)', '등급', 'HSNO', '화폐',
+  '재고단위', '기본BOM단위', '기본구매단위', '기본판매단위', '평균조달일수', '구매판단기준', '내외자구분', '불출구분', '안전재고수량', '적정발주수량', '검사여부',
+  'Box가로(폭)', 'Box가로단위', 'Box세로(길이)', 'Box세로단위', 'Box높이(두께)', 'Box높이단위', 'Gross-Wt', 'Net-Wt', 'Net-Wt단위', '색상',
+  '단가에 부가세 포함여부', '부가세 구분', '부가세율', '관세율', '원산지', '특성', 'MOQ', '단가에부가세포함(구매)', 'Location',
+  '개발담당자', '영업담당자', '생산담당자', 'InBox 수량', 'C/T 수량', '플라스틱무게', 'CBM', '용도', '품목분류1', '품목분류2', '품목분류3', '품목분류4',
+] as const
+const nk = (t: string) => String(t ?? '').replace(/\s+/g, '')
+
+/**
+ * 그 사람 화면의 칸 순서 → 붙여넣기 칸 순서(ERP_COLS 번호, null 은 빈 칸).
+ * 기본 화면에서 숨은 칸은 바로 앞의 보이는 칸에 붙어 함께 움직인다고 본다.
+ * 기본 화면에서 숨어 있다가 그 사람 화면에 나온 칸(예: 등록일)은 그 칸만 옮긴다.
+ * 이 앱이 모르는 칸은 빈 칸으로 채운다. 기본 화면과 같은 순서면 지금 붙여넣기와 똑같다.
+ */
+export function codeOrder(visible: readonly string[]): (number | null)[] {
+  const F = ERP_COLS.map(nk)
+  // 기본 화면의 보이는 칸 → ERP_COLS 번호(앞에서부터 차례로 맞춤, 못 찾으면 이 앱 범위 밖 = -1)
+  const base = new Map<string, number>()
+  let from = 0
+  for (const name of BASE_CODE_VISIBLE.map(nk)) {
+    const i = F.indexOf(name, from)
+    base.set(name, i)
+    if (i >= 0) from = i + 1
+  }
+  const baseIdx = new Set([...base.values()].filter((i) => i >= 0))
+  const want = visible.map(nk).filter(Boolean)
+  const shown = new Set(want)
+  const groups = new Map<string, number[]>()
+  const lead: number[] = []
+  const extra = new Map<string, number>()
+  let cur = lead
+  F.forEach((name, i) => {
+    if (baseIdx.has(i) && shown.has(name)) {
+      cur = [i]
+      groups.set(name, cur)
+    } else if (!baseIdx.has(i) && shown.has(name) && !base.has(name) && !extra.has(name)) extra.set(name, i)
+    else cur.push(i)
+  })
+  const out: (number | null)[] = [...lead]
+  const done = new Set<string>()
+  for (const name of want) {
+    if (done.has(name)) {
+      out.push(null)
+      continue
+    }
+    done.add(name)
+    const g = groups.get(name) ?? (extra.has(name) ? [extra.get(name)!] : null)
+    if (g) out.push(...g)
+    else out.push(null)
+  }
+  while (out.length && out[out.length - 1] === null) out.pop()
+  return out
+}
+
 /** 의뢰서 한 장 → ERP 그리드 한 줄(137칸이 아니라 행 번호 자리 포함 136칸) */
-export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
+export function erpRow(r: CodeRequest, s: ErpSettings, layout: ErpLayout = {}): ErpRow {
   const warnings: string[] = []
   const v: Partial<Record<ErpCol, string>> = { ...DEFAULTS }
   v.관리사업장 = comboOf('site', r.erp.site)
@@ -212,13 +282,15 @@ export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
     if (id) v[idCol] = id
     else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
   }
-  if (!v['규격(바코드번호)']) warnings.push('규격(바코드번호)이 비어 있습니다.')
-  return { cells: ERP_COLS.map((c) => v[c] ?? ''), warnings }
+  if (!v['규격(바코드번호)']) warnings.push(isGoods(r) ? '상품인데 규격(바코드번호)이 비어 있습니다. 고유 바코드를 넣어 주세요.' : '규격(바코드번호)이 비어 있습니다.')
+  const base = ERP_COLS.map((c) => v[c] ?? '')
+  const cells = layout.code?.length ? codeOrder(layout.code).map((i) => (i == null ? '' : base[i])) : base
+  return { cells, warnings }
 }
 
 /** 여러 장 → 클립보드에 넣을 글(줄 끝 CRLF). 번호가 나온(승인된) 것만 */
-export function erpText(list: CodeRequest[], s: ErpSettings) {
-  const rows = list.filter((r) => r.serial).map((r) => ({ r, ...erpRow(r, s) }))
+export function erpText(list: CodeRequest[], s: ErpSettings, layout: ErpLayout = {}) {
+  const rows = list.filter((r) => r.serial).map((r) => ({ r, ...erpRow(r, s, layout) }))
   return {
     text: rows.map((x) => x.cells.map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')).join('\r\n') + '\r\n',
     warnings: rows.flatMap((x) => x.warnings.map((w) => `${partNo(x.r)} ${x.r.name}: ${w}`)),
@@ -230,7 +302,7 @@ const norm = (t: string) => t.toLowerCase().replace(/\s+/g, '')
 export function matches(r: CodeRequest, q: string) {
   const k = norm(q)
   if (!k) return true
-  return norm([partNo(r), r.name, r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
+  return norm([partNo(r), r.name, r.erp?.barcode ?? '', r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
 }
 
 // ── 품목단가등록 그리드 ─────────────────────────────────
@@ -267,9 +339,28 @@ export function priceRow(r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>, 
 /** 여러 장 → 품목단가 그리드에 붙여 넣을 글(번호가 나온 것만).
  *  ERP 복사본처럼 맨 앞에 행 번호 자리(빈 칸)를 둔다 — 없으면 한 칸씩 왼쪽으로 밀려 들어간다.
  *  출고율2 뒤의 숨은 칸(등록자·수정자 등)은 ERP가 저장할 때 채우므로 보내지 않는다. */
-export function priceText(list: CodeRequest[], s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions) {
+/** 그 사람 품목단가 화면의 칸 순서 → PRICE_COLS 번호(null 은 빈 칸). 그 화면에 없는 칸은 맨 뒤로 */
+export function priceOrder(visible: readonly string[]): (number | null)[] {
+  const P = PRICE_COLS.map(nk)
+  const out: (number | null)[] = []
+  const used = new Set<number>()
+  for (const name of visible.map(nk).filter(Boolean)) {
+    const i = P.indexOf(name)
+    if (i >= 0 && !used.has(i)) {
+      used.add(i)
+      out.push(i)
+    } else out.push(null)
+  }
+  P.forEach((_, i) => !used.has(i) && out.push(i))
+  return out
+}
+export function priceText(list: CodeRequest[], s: Pick<ErpSettings, 'barcodePrefix'>, o: PriceOptions, layout: ErpLayout = {}) {
+  const order = layout.price?.length ? priceOrder(layout.price) : null
   return list
     .filter((r) => r.serial)
-    .map((r) => ['', ...priceRow(r, s, o)].map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t'))
+    .map((r) => {
+      const row = priceRow(r, s, o)
+      return ['', ...(order ? order.map((i) => (i == null ? '' : row[i])) : row)].map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')
+    })
     .join('\r\n') + '\r\n'
 }

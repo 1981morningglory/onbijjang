@@ -3,4 +3,8 @@ import type { CodeRequestInput } from '../../src/tools/codereg/logic'
 export type OptionKey = 'asset' | 'status' | 'grade' | 'purchase' | 'issue' | 'vat' | 'usage' | 'site' | 'origin' | 'production'
 export const OPTIONS: Record<OptionKey, [string, string][]>
 export const NO_GRADE: '-'
+export const GOODS: '1'
+export const GOODS_RE: RegExp
+export function goodsValue(s: string): number
+export function goodsText(n: number): string | null
 export function cleanRequest(r: unknown): { error?: string; request?: CodeRequestInput }

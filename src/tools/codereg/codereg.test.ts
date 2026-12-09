@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanRequest } from '../../../server/lib/codereg.mjs'
-import { blankRequest, calcOutPrice, ean13, ERP_COLS, erpRow, erpText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
+import { layoutFromRows } from './layout'
+import { barcodeOf, BASE_CODE_VISIBLE, GOODS, goodsText, goodsValue, blankRequest, calcOutPrice, codeOrder, ean13, ERP_COLS, erpRow, erpText, priceOrder, priceText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
 
 // 시험용 가짜 값(실제 회사 자료 아님)
 const filled = (): CodeRequestInput => ({
@@ -124,5 +125,60 @@ describe('품목단가등록', () => {
     const line = priceText([req({ serial: '22890', prefix: '10400' })], {}, o).split('\r\n')[0].split('\t')
     expect(line[0]).toBe('')
     expect(line.slice(1)).toEqual(cells)
+  })
+
+  it('나의 ERP 환경: 기본 배치면 지금과 똑같고, 등록일을 맨 끝에 둔 화면은 등록일 칸만 맨 끝으로', () => {
+    const base = erpRow(req(), settings).cells
+    expect(erpRow(req(), settings, { code: [...BASE_CODE_VISIBLE] }).cells).toEqual(base)
+    expect(codeOrder(BASE_CODE_VISIBLE)).toEqual(ERP_COLS.map((_, i) => i))
+    const moved = erpRow(req(), settings, { code: [...BASE_CODE_VISIBLE, '등록일'] }).cells
+    const at = ERP_COLS.indexOf('등록일')
+    expect(moved.slice(0, at)).toEqual(base.slice(0, at))
+    expect(moved.slice(at, base.length - 1)).toEqual(base.slice(at + 1))
+    expect(moved[ERP_COLS.indexOf('개발담당자') - 1]).toBe(base[ERP_COLS.indexOf('개발담당자')])
+    expect(moved.at(-1)).toBe('')
+  })
+
+  it('나의 ERP 환경: 보이는 칸 순서를 바꾸면 숨은 칸은 앞 칸에 붙어 함께, 모르는 칸은 빈 칸', () => {
+    const cols: string[] = [...BASE_CODE_VISIBLE].filter((c) => c !== '영문명')
+    cols.splice(2, 0, '영문명', '없는칸')
+    const o = codeOrder(cols)
+    const idx = (n: string) => ERP_COLS.indexOf(n as (typeof ERP_COLS)[number])
+    expect(o.indexOf(idx('영문명'))).toBeLessThan(o.indexOf(idx('품번')))
+    expect(o[o.indexOf(idx('영문명')) + 1]).toBe(null)
+    expect(new Set(o.filter((i) => i != null)).size).toBe(ERP_COLS.length)
+  })
+
+  it('나의 ERP 환경: 품목단가 칸 순서', () => {
+    expect(priceOrder(['품번', '품명', '모름'])).toEqual([1, 0, null, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const r = req()
+    const line = priceText([r], settings, { start: '2027-01-01', end: '9999-12-31', currency: 'KRW', unit: 'EA' }, { price: ['품번', '품명'] }).split('\t')
+    expect(line[0]).toBe('')
+    expect(line[2]).toBe(r.name)
+  })
+
+  it('엑셀 머리글 읽기', () => {
+    const code = layoutFromRows([['제품&상품일괄입력*'], ['選', '관리사업장', '품번', '품명', '등록일', '', '']])
+    expect(code).toEqual({ kind: 'code', cols: ['選', '관리사업장', '품번', '품명', '등록일'] })
+    expect(layoutFromRows([['', '품명', '품번', '적용시작일']])).toEqual({ kind: 'price', cols: ['품명', '품번', '적용시작일'] })
+    expect('error' in layoutFromRows([['a', 'b']])).toBe(true)
+  })
+
+  it('상품 일련번호: 알파벳 1 + 숫자 4, O9999 다음은 P0000', () => {
+    expect(goodsValue('O2960')).toBe(14 * 10000 + 2960)
+    expect(goodsText(goodsValue('O2960') + 1)).toBe('O2961')
+    expect(goodsText(goodsValue('O9999') + 1)).toBe('P0000')
+    expect(goodsText(goodsValue('Z9999') + 1)).toBe(null)
+    expect(goodsValue('12345')).toBe(-1)
+  })
+
+  it('상품은 바코드를 자동으로 만들지 않고, 직접 적어야 등록요청된다', () => {
+    expect(barcodeOf(req({ asset: GOODS, serial: 'O2961' }), settings)).toBe('')
+    expect(barcodeOf(req({ asset: GOODS, serial: 'O2961', erp: { ...req().erp, barcode: '8800000000001' } }), settings)).toBe('8800000000001')
+    expect(barcodeOf(req({ asset: '2' }), settings)).toMatch(/^\d{13}$/)
+    expect(erpRow(req({ asset: GOODS, serial: 'O2961' }), settings).warnings.join(' ')).toContain('상품인데')
+    const input = inputOf(req({ asset: GOODS }))
+    expect(cleanRequest(input).error).toContain('규격(바코드번호)')
+    expect(cleanRequest({ ...input, erp: { ...input.erp, barcode: '8800000000001' } }).error).toBeUndefined()
   })
 })

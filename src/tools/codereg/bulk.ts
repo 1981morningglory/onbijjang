@@ -39,7 +39,7 @@ export const BULK_COLS: Col[] = [
   { key: 'devManager', label: '개발담당자', kind: 'text', width: 10 },
   { key: 'erp.site', label: '관리사업장', kind: 'opt', opt: 'site', width: 12, note: '비우면 기본값' },
   { key: 'erp.status', label: '상태', kind: 'opt', opt: 'status', width: 9, note: '비우면 사용' },
-  { key: 'erp.barcode', label: '규격(바코드번호)', kind: 'text', width: 16, note: '비우면 자동' },
+  { key: 'erp.barcode', label: '규격(바코드번호)', kind: 'text', width: 16, note: '상품은 필수(그 상품의 고유 바코드) · 제품은 비우면 자동' },
   { key: 'erp.salesGrade', label: '판매등급', kind: 'text', width: 9 },
   { key: 'erp.engName', label: '영문명', kind: 'text', width: 20 },
   { key: 'erp.engShort', label: '영문약명', kind: 'text', width: 12 },
@@ -48,7 +48,8 @@ export const BULK_COLS: Col[] = [
   { key: 'erp.vat', label: '부가세 구분', kind: 'opt', opt: 'vat', width: 11, note: '비우면 과세' },
 ]
 /** 엑셀 양식에 넣는 칸(기본 등록 화면과 같은 칸) */
-export const TEMPLATE_COLS = BULK_COLS.filter((c) => !c.key.startsWith('erp.'))
+// 양식: 기본 입력 칸 + 규격(바코드번호)(상품은 필수라 자산구분 바로 뒤에)
+export const TEMPLATE_COLS = BULK_COLS.filter((c) => !c.key.startsWith('erp.')).flatMap((c) => (c.key === 'asset' ? [c, BULK_COLS.find((x) => x.key === 'erp.barcode')!] : [c]))
 const choices = (c: Col) => [...OPTIONS[c.opt!].map(([l]) => l), ...(c.opt === 'grade' ? ['선택안함'] : [])]
 const ROWS = 500
 const FONT = '맑은 고딕'

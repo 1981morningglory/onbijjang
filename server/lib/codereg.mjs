@@ -15,6 +15,12 @@ export const OPTIONS = {
 }
 /** 등급의 ‘선택안함’ */
 export const NO_GRADE = '-'
+/** 자산구분 코드: 상품 1, 제품 2 */
+export const GOODS = '1'
+/** 상품 일련번호: 알파벳 1자리 + 숫자 4자리(O2960 → O2961 … O9999 → P0000) */
+export const GOODS_RE = /^[A-Z]\d{4}$/
+export const goodsValue = (s) => (GOODS_RE.test(s) ? (s.charCodeAt(0) - 65) * 10000 + Number(s.slice(1)) : -1)
+export const goodsText = (n) => (n >= 0 && n < 26 * 10000 ? String.fromCharCode(65 + Math.floor(n / 10000)) + String(n % 10000).padStart(4, '0') : null)
 
 const str = (v, max = 100) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : typeof v === 'number' && Number.isFinite(v) ? String(v) : '')
 const num = (v) => {
@@ -74,6 +80,8 @@ export function cleanRequest(r) {
   if (!out.usage) miss.push('용도')
   if (!out.asset) miss.push('자산구분')
   if (!out.grade) miss.push('등급')
+  // 상품은 그 상품의 고유 바코드를 직접 적는다(자동으로 만들지 않음)
+  if (out.asset === GOODS && !out.erp.barcode) miss.push('규격(바코드번호) — 상품은 고유 바코드를 직접 입력')
   if (miss.length) return { error: `필수 항목을 채워 주세요: ${miss.join(', ')}` }
   if (out.outRate1 > 100 || out.realRate2 > 100) return { error: '출고율은 100 이하로 적어 주세요.' }
   return { request: out }
