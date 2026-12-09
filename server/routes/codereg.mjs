@@ -49,7 +49,7 @@ export default async function coderegRoutes(app, ctx) {
   if (!Array.isArray(list)) list = []
   // 예전 상태(issued)는 등록요청중으로
   list = list.map((r) => (r.state === 'issued' ? { ...r, state: 'requested' } : r))
-  const blankSettings = () => ({ nextSerial: null, barcodePrefix: '', people: {}, classes: {}, used: [], issuers: [], pass: null })
+  const blankSettings = () => ({ nextSerial: null, barcodePrefix: '', people: {}, classes: {}, used: [], issuers: [], pass: null, layouts: {} })
   let settings = { ...blankSettings(), ...(await readJson(SFILE, {})) }
 
   let chain = Promise.resolve()
@@ -113,6 +113,8 @@ export default async function coderegRoutes(app, ctx) {
     return n <= MAX_SERIAL ? n : null
   }
   const kst = () => new Date(Date.now() + 9 * 3600e3).toISOString()
+  /** 나의 ERP 환경은 계정마다(전체마스터는 'master') */
+  const layoutKey = (req) => who(req).id ?? 'master'
   const view = (req) => {
     const issuer = isIssuer(req)
     const names = Object.keys(settings.people)
@@ -124,7 +126,7 @@ export default async function coderegRoutes(app, ctx) {
         peopleNames: names,
         ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix || DEFAULT_BARCODE, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()) } : {}),
       },
-      me: { ...who(req), admin: isAdmin(req), issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass },
+      me: { ...who(req), admin: isAdmin(req), issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass, layout: settings.layouts?.[layoutKey(req)] ?? null },
     }
   }
 
@@ -287,6 +289,36 @@ export default async function coderegRoutes(app, ctx) {
     })
     if (fail) return res.status(fail[0]).json({ error: fail[1] })
     res.json({ requests: out, upcoming: peekSerial() })
+  })
+
+  // ── 나의 ERP 환경(발행 담당자가 자기 계정에 등록) ─────────
+  // ERP 화면에서 내려받은 엑셀의 머리글(칸 순서)만 받는다. 그 계정으로 ERP 복사할 때 이 순서로 칸을 맞춘다.
+  app.put('/api/codereg/layout', requireCode, requireIssuer, async (req, res) => {
+    const { kind, cols, file } = req.body ?? {}
+    if (kind !== 'code' && kind !== 'price') return res.status(400).json({ error: '어떤 화면의 엑셀인지 알 수 없습니다.' })
+    if (!Array.isArray(cols) || !cols.length || cols.length > 400) return res.status(400).json({ error: '엑셀 머리글을 읽지 못했습니다.' })
+    const clean = cols.map((c) => String(c ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60))
+    await serial(async () => {
+      const k = layoutKey(req)
+      const cur = settings.layouts?.[k] ?? {}
+      settings.layouts = { ...(settings.layouts ?? {}), [k]: { ...cur, name: who(req).name, [kind]: clean, [`${kind}File`]: String(file ?? '').slice(0, 200), [`${kind}At`]: new Date().toISOString() } }
+      await write(SFILE, settings)
+    })
+    res.json(view(req))
+  })
+  app.delete('/api/codereg/layout/:kind', requireCode, requireIssuer, async (req, res) => {
+    const kind = req.params.kind
+    if (kind !== 'code' && kind !== 'price') return res.status(400).json({ error: '어떤 화면인지 알 수 없습니다.' })
+    await serial(async () => {
+      const k = layoutKey(req)
+      const cur = { ...(settings.layouts?.[k] ?? {}) }
+      delete cur[kind]
+      delete cur[`${kind}File`]
+      delete cur[`${kind}At`]
+      settings.layouts = { ...(settings.layouts ?? {}), [k]: cur }
+      await write(SFILE, settings)
+    })
+    res.json(view(req))
   })
 
   // ── 설정(발행 담당자) ─────────────────────────────────

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanRequest } from '../../../server/lib/codereg.mjs'
-import { blankRequest, calcOutPrice, ean13, ERP_COLS, erpRow, erpText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
+import { layoutFromRows } from './layout'
+import { BASE_CODE_VISIBLE, blankRequest, calcOutPrice, codeOrder, ean13, ERP_COLS, erpRow, erpText, priceOrder, priceText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
 
 // 시험용 가짜 값(실제 회사 자료 아님)
 const filled = (): CodeRequestInput => ({
@@ -126,14 +127,40 @@ describe('품목단가등록', () => {
     expect(line.slice(1)).toEqual(cells)
   })
 
-  it('등록일을 맨 끝으로 옮긴 ERP 화면: 등록일 칸만 맨 끝으로, 칸 수는 그대로', () => {
+  it('나의 ERP 환경: 기본 배치면 지금과 똑같고, 등록일을 맨 끝에 둔 화면은 등록일 칸만 맨 끝으로', () => {
     const base = erpRow(req(), settings).cells
-    const moved = erpRow(req(), settings, { regDateLast: true }).cells
+    expect(erpRow(req(), settings, { code: [...BASE_CODE_VISIBLE] }).cells).toEqual(base)
+    expect(codeOrder(BASE_CODE_VISIBLE)).toEqual(ERP_COLS.map((_, i) => i))
+    const moved = erpRow(req(), settings, { code: [...BASE_CODE_VISIBLE, '등록일'] }).cells
     const at = ERP_COLS.indexOf('등록일')
-    expect(moved).toHaveLength(base.length)
     expect(moved.slice(0, at)).toEqual(base.slice(0, at))
-    expect(moved.slice(at, -1)).toEqual(base.slice(at + 1))
-    expect(moved.at(-1)).toBe(base[at])
+    expect(moved.slice(at, base.length - 1)).toEqual(base.slice(at + 1))
     expect(moved[ERP_COLS.indexOf('개발담당자') - 1]).toBe(base[ERP_COLS.indexOf('개발담당자')])
+    expect(moved.at(-1)).toBe('')
+  })
+
+  it('나의 ERP 환경: 보이는 칸 순서를 바꾸면 숨은 칸은 앞 칸에 붙어 함께, 모르는 칸은 빈 칸', () => {
+    const cols: string[] = [...BASE_CODE_VISIBLE].filter((c) => c !== '영문명')
+    cols.splice(2, 0, '영문명', '없는칸')
+    const o = codeOrder(cols)
+    const idx = (n: string) => ERP_COLS.indexOf(n as (typeof ERP_COLS)[number])
+    expect(o.indexOf(idx('영문명'))).toBeLessThan(o.indexOf(idx('품번')))
+    expect(o[o.indexOf(idx('영문명')) + 1]).toBe(null)
+    expect(new Set(o.filter((i) => i != null)).size).toBe(ERP_COLS.length)
+  })
+
+  it('나의 ERP 환경: 품목단가 칸 순서', () => {
+    expect(priceOrder(['품번', '품명', '모름'])).toEqual([1, 0, null, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const r = req()
+    const line = priceText([r], settings, { start: '2027-01-01', end: '9999-12-31', currency: 'KRW', unit: 'EA' }, { price: ['품번', '품명'] }).split('\t')
+    expect(line[0]).toBe('')
+    expect(line[2]).toBe(r.name)
+  })
+
+  it('엑셀 머리글 읽기', () => {
+    const code = layoutFromRows([['제품&상품일괄입력*'], ['選', '관리사업장', '품번', '품명', '등록일', '', '']])
+    expect(code).toEqual({ kind: 'code', cols: ['選', '관리사업장', '품번', '품명', '등록일'] })
+    expect(layoutFromRows([['', '품명', '품번', '적용시작일']])).toEqual({ kind: 'price', cols: ['품명', '품번', '적용시작일'] })
+    expect('error' in layoutFromRows([['a', 'b']])).toBe(true)
   })
 })

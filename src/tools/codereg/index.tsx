@@ -9,6 +9,7 @@ import { downloadBlob } from '@/lib/files'
 import { Badge, Button, Callout, Checkbox, Dialog, Dropzone, EmptyState, Field, NumberInput, Segmented, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
 import { Hi } from '../poreq/Hi'
 import { buildBulkTemplate, parseBulk, type BulkRow } from './bulk'
+import { readLayoutFile } from './layout'
 import {
   barcodeOf,
   blankRequest,
@@ -43,6 +44,8 @@ interface Me {
   issuer: boolean
   /** 담당자·비밀번호가 정해져 있음 */
   ready: boolean
+  /** 나의 ERP 환경(이 계정의 ERP 화면 칸 순서). 없으면 기본 배치 */
+  layout?: MyLayout | null
 }
 interface Data {
   requests: CodeRequest[]
@@ -50,6 +53,7 @@ interface Data {
   me: Me
 }
 type View = 'list' | 'form' | 'settings' | 'admin'
+type MyLayout = ErpLayout & { codeFile?: string; codeAt?: string; priceFile?: string; priceAt?: string }
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 못했습니다.')
 const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('ko-KR'))
@@ -225,16 +229,6 @@ function loadPriceOptions(): PriceOptions {
     return base
   }
 }
-// 내 ERP 화면 배치(이 브라우저에 기억). 등록일 칸을 맨 끝으로 옮긴 사람은 켠다
-const LAYOUT_KEY = 'codereg.erpLayout'
-function loadErpLayout(): ErpLayout {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? 'null') as ErpLayout | null
-    return { regDateLast: saved?.regDateLast === true }
-  } catch {
-    return {}
-  }
-}
 function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[]) => void }) {
   const issuer = data.me.issuer
   const [q, setQ] = useState('')
@@ -245,16 +239,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
   const [bulkOpen, setBulkOpen] = useState(false)
   const [po, setPo] = useState<PriceOptions>(loadPriceOptions)
   const [done, setDone] = useState<Record<string, true>>({})
-  const [layout, setLayout] = useState<ErpLayout>(loadErpLayout)
-  const setRegDateLast = (on: boolean) => {
-    const n = { regDateLast: on }
-    setLayout(n)
-    try {
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(n))
-    } catch {
-      // 저장 못 해도 화면은 그대로
-    }
-  }
+  const layout: ErpLayout = data.me.layout ?? {}
   const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
     setPo((p) => {
       const n = { ...p, [k]: v }
@@ -293,7 +278,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
   }
   const copyPrice = async (list: CodeRequest[]) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(po.start)) return toast.warn('품목단가 적용시작일을 골라 주세요.')
-    if (!(await copyText(priceText(list, data.settings, po)))) return toast.error('클립보드에 넣지 못했습니다.')
+    if (!(await copyText(priceText(list, data.settings, po, layout)))) return toast.error('클립보드에 넣지 못했습니다.')
     mark(list, 'price')
     toast.success(`${list.length === 1 ? partNo(list[0]) : `${list.length}건`} 품목단가등록용으로 복사했습니다(적용시작일 ${po.start}). ERP 품목단가등록 빈 행의 ‘품명’ 칸을 누르고 Ctrl+V 하세요.`)
   }
@@ -354,9 +339,12 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <Button icon={FileUp} onClick={() => setBulkOpen(true)}>
+          대량등록
+        </Button>
         <Button
-          variant="ghost"
-          icon={FileSpreadsheet}
+          icon={Download}
+          className="border-brand/50! bg-brand-soft! font-bold text-brand-ink! hover:border-brand!"
           onClick={async () => {
             try {
               downloadBlob(new Blob([await buildBulkTemplate()], { type: XLSX_TYPE }), '코드등록_대량등록_양식.xlsx')
@@ -365,10 +353,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             }
           }}
         >
-          엑셀 양식 받기
-        </Button>
-        <Button icon={FileUp} onClick={() => setBulkOpen(true)}>
-          대량등록
+          대량등록 양식 받기
         </Button>
         <span className="text-xs text-muted">양식에 여러 품목을 적어 [대량등록]으로 올리면 한꺼번에 등록요청됩니다.</span>
       </div>
@@ -397,11 +382,6 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             <span className="ml-auto text-xs text-muted">
               다음 발행 번호 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b>
             </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
-            <span className="font-semibold text-ink-2">내 ERP 화면</span>
-            <Checkbox checked={Boolean(layout.regDateLast)} onChange={setRegDateLast} label="‘등록일’ 칸을 맨 끝으로 옮겨 두었음" />
-            <span>코드등록 ERP에 붙였을 때 개발담당자부터 칸이 밀리면 켜 주세요. 이 브라우저에 기억합니다.</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
             <span className="font-semibold text-ink-2">품목단가 값</span>
@@ -622,7 +602,7 @@ function BulkDialog({ onClose, onDone }: { onClose: () => void; onDone: (rs: Cod
           paste={false}
           icon={FileUp}
           title={file ? `다른 파일 고르기 (지금: ${file})` : '[파일 선택]을 눌러 대량등록 엑셀을 고르거나, 이 칸에 파일을 끌어다 놓으세요'}
-          hint="[엑셀 양식 받기]로 받은 양식에 적은 파일 · 한 번에 500건까지"
+          hint="[대량등록 양식 받기]로 받은 양식에 적은 파일 · 한 번에 500건까지"
           onFiles={(fs) => fs[0] && void read(fs[0])}
         />
         {err && <Callout tone="danger">{err}</Callout>}
@@ -752,7 +732,7 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
     }
   }
   const copyOne = async () => {
-    const { text, warnings } = erpText([r], data.settings, loadErpLayout())
+    const { text, warnings } = erpText([r], data.settings, data.me.layout ?? {})
     if (await copyText(text)) {
       toast.success('ERP 붙여넣기용으로 복사했습니다. 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.')
       if (warnings.length) toast.warn(warnings.join(' / '))
@@ -791,7 +771,7 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
                 icon={ClipboardCopy}
                 onClick={async () => {
                   const o = loadPriceOptions()
-                  if (await copyText(priceText([r], data.settings, o))) toast.success(`품목단가등록용으로 복사했습니다(적용시작일 ${o.start}, ${o.currency}). 다른 날짜는 [의뢰 목록]의 ‘품목단가 값’에서 고르고 줄의 [품목단가]를 누르세요.`)
+                  if (await copyText(priceText([r], data.settings, o, data.me.layout ?? {}))) toast.success(`품목단가등록용으로 복사했습니다(적용시작일 ${o.start}, ${o.currency}). 다른 날짜는 [의뢰 목록]의 ‘품목단가 값’에서 고르고 줄의 [품목단가]를 누르세요.`)
                   else toast.error('클립보드에 넣지 못했습니다.')
                 }}
               >
@@ -1084,6 +1064,77 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
 }
 
 // ── 설정(스탭 이상) ───────────────────────────────────
+/** 나의 ERP 환경 등록(엑셀) — 이 계정의 ERP 화면 칸 순서를 등록하면 ERP 복사가 그 순서로 맞춰진다 */
+function MyLayoutSection({ data, onData }: { data: Data; onData: (d: Data) => void }) {
+  const my = data.me.layout ?? {}
+  const [busy, setBusy] = useState(false)
+  const upload = async (f: File) => {
+    setBusy(true)
+    try {
+      const r = await readLayoutFile(await f.arrayBuffer())
+      if ('error' in r) return toast.error(r.error ?? '읽지 못했습니다.')
+      onData(await api<Data>('/codereg/layout', { method: 'PUT', body: { kind: r.kind, cols: r.cols, file: f.name } }))
+      toast.success(`${r.kind === 'code' ? '코드등록' : '품목단가'} 화면 칸 순서(${r.cols.length}칸)를 등록했습니다. 이 계정의 ERP 복사에 바로 적용됩니다.`)
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = async (kind: 'code' | 'price') => {
+    try {
+      onData(await api<Data>(`/codereg/layout/${kind}`, { method: 'DELETE' }))
+      toast.info('지웠습니다. 기본 배치로 복사합니다.')
+    } catch (e) {
+      toast.error(errText(e))
+    }
+  }
+  const slot = (kind: 'code' | 'price', label: string) => {
+    const cols = my[kind]
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-sunken px-3 py-2 text-sm">
+        <b className="w-24 shrink-0">{label}</b>
+        {cols?.length ? (
+          <>
+            <Badge tone="brand">적용 중</Badge>
+            <span className="min-w-0 truncate text-muted">
+              {my[`${kind}File`] || '엑셀'} · {cols.length}칸 · {day(my[`${kind}At`] ?? '')}
+            </span>
+            <Button size="sm" variant="ghost" icon={XCircle} onClick={() => remove(kind)} className="ml-auto">
+              지우기
+            </Button>
+          </>
+        ) : (
+          <span className="text-muted">등록 안 함 · 기본 배치로 복사</span>
+        )}
+      </div>
+    )
+  }
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-base font-bold">나의 ERP 환경 등록(엑셀)</h3>
+        <span className="text-xs text-muted">{data.me.name} 계정 전용</span>
+      </div>
+      <p className="text-sm text-muted">
+        ERP 코드등록·품목단가 화면에서 내려받은 엑셀을 올리면 그 화면의 칸 순서를 기억해, 이 계정으로 로그인해 [코드등록 ERP 복사]·[품목단가 ERP 복사]를 누를 때 내 ERP 칸 순서에 맞춰 복사합니다. 엑셀 안의 품목 자료는 읽지 않고 머리글(칸 이름)만 씁니다. ERP 화면에서 칸을 옮기거나 숨기면 다시 올려 주세요.
+      </p>
+      {slot('code', '코드등록 화면')}
+      {slot('price', '품목단가 화면')}
+      <Dropzone
+        compact
+        accept=".xlsx,.xls"
+        multiple={false}
+        paste={false}
+        icon={FileSpreadsheet}
+        disabled={busy}
+        title="ERP에서 내려받은 엑셀 올리기(코드등록·품목단가 자동 구분)"
+        onFiles={(fs) => fs[0] && void upload(fs[0])}
+      />
+    </section>
+  )
+}
+
 function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void }) {
   const s = data.settings
   const [next, setNext] = useState<number | null>(s.nextSerial ?? null)
@@ -1120,6 +1171,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
   }
   return (
     <div className="flex flex-col gap-5">
+      <MyLayoutSection data={data} onData={onData} />
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
         <Field label="다음 일련번호(뒤 5자리)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
           {(id) => (
