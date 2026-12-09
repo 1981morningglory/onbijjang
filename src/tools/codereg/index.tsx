@@ -17,6 +17,7 @@ import {
   erpText,
   inputOf,
   priceText,
+  type ErpLayout,
   type PriceOptions,
   labelOf,
   matches,
@@ -224,6 +225,16 @@ function loadPriceOptions(): PriceOptions {
     return base
   }
 }
+// 내 ERP 화면 배치(이 브라우저에 기억). 등록일 칸을 맨 끝으로 옮긴 사람은 켠다
+const LAYOUT_KEY = 'codereg.erpLayout'
+function loadErpLayout(): ErpLayout {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? 'null') as ErpLayout | null
+    return { regDateLast: saved?.regDateLast === true }
+  } catch {
+    return {}
+  }
+}
 function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[]) => void }) {
   const issuer = data.me.issuer
   const [q, setQ] = useState('')
@@ -234,6 +245,16 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
   const [bulkOpen, setBulkOpen] = useState(false)
   const [po, setPo] = useState<PriceOptions>(loadPriceOptions)
   const [done, setDone] = useState<Record<string, true>>({})
+  const [layout, setLayout] = useState<ErpLayout>(loadErpLayout)
+  const setRegDateLast = (on: boolean) => {
+    const n = { regDateLast: on }
+    setLayout(n)
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(n))
+    } catch {
+      // 저장 못 해도 화면은 그대로
+    }
+  }
   const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
     setPo((p) => {
       const n = { ...p, [k]: v }
@@ -265,7 +286,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
     })
   const mark = (list: CodeRequest[], kind: 'code' | 'price') => setDone((d) => ({ ...d, ...Object.fromEntries(list.map((r) => [`${kind}:${r.id}`, true as const])) }))
   const copyCode = async (list: CodeRequest[], approved: boolean, quiet = false) => {
-    if (!(await copyText(erpText(list, data.settings).text))) return toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+    if (!(await copyText(erpText(list, data.settings, layout).text))) return toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
     mark(list, 'code')
     if (quiet) toast.success(`${partNo(list[0])} 코드등록용으로 복사했습니다. ERP 코드등록 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.`)
     else setCopied({ list, approved })
@@ -369,13 +390,18 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
               variant="ghost"
               icon={Download}
               disabled={!selDone.length}
-              onClick={() => downloadBlob(new Blob([erpText(selDone, data.settings).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
+              onClick={() => downloadBlob(new Blob([erpText(selDone, data.settings, layout).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
             >
               텍스트 파일
             </Button>
             <span className="ml-auto text-xs text-muted">
               다음 발행 번호 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b>
             </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
+            <span className="font-semibold text-ink-2">내 ERP 화면</span>
+            <Checkbox checked={Boolean(layout.regDateLast)} onChange={setRegDateLast} label="‘등록일’ 칸을 맨 끝으로 옮겨 두었음" />
+            <span>코드등록 ERP에 붙였을 때 개발담당자부터 칸이 밀리면 켜 주세요. 이 브라우저에 기억합니다.</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
             <span className="font-semibold text-ink-2">품목단가 값</span>
@@ -726,7 +752,7 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
     }
   }
   const copyOne = async () => {
-    const { text, warnings } = erpText([r], data.settings)
+    const { text, warnings } = erpText([r], data.settings, loadErpLayout())
     if (await copyText(text)) {
       toast.success('ERP 붙여넣기용으로 복사했습니다. 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.')
       if (warnings.length) toast.warn(warnings.join(' / '))

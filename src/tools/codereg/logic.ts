@@ -171,8 +171,13 @@ export interface ErpRow {
   cells: string[]
   warnings: string[]
 }
+/** 사람마다 다른 ERP 화면 배치. regDateLast: ‘등록일’ 칸을 맨 끝으로 옮겨 둔 화면 */
+export interface ErpLayout {
+  regDateLast?: boolean
+}
+const REG_DATE_AT = ERP_COLS.indexOf('등록일')
 /** 의뢰서 한 장 → ERP 그리드 한 줄(137칸이 아니라 행 번호 자리 포함 136칸) */
-export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
+export function erpRow(r: CodeRequest, s: ErpSettings, layout: ErpLayout = {}): ErpRow {
   const warnings: string[] = []
   const v: Partial<Record<ErpCol, string>> = { ...DEFAULTS }
   v.관리사업장 = comboOf('site', r.erp.site)
@@ -213,12 +218,15 @@ export function erpRow(r: CodeRequest, s: ErpSettings): ErpRow {
     else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
   }
   if (!v['규격(바코드번호)']) warnings.push('규격(바코드번호)이 비어 있습니다.')
-  return { cells: ERP_COLS.map((c) => v[c] ?? ''), warnings }
+  const cells = ERP_COLS.map((c) => v[c] ?? '')
+  // 등록일을 맨 끝으로 옮긴 화면: 그 자리 칸을 빼고 맨 끝에 붙인다(뒤 칸들이 한 칸씩 당겨지지 않게)
+  if (layout.regDateLast) cells.push(...cells.splice(REG_DATE_AT, 1))
+  return { cells, warnings }
 }
 
 /** 여러 장 → 클립보드에 넣을 글(줄 끝 CRLF). 번호가 나온(승인된) 것만 */
-export function erpText(list: CodeRequest[], s: ErpSettings) {
-  const rows = list.filter((r) => r.serial).map((r) => ({ r, ...erpRow(r, s) }))
+export function erpText(list: CodeRequest[], s: ErpSettings, layout: ErpLayout = {}) {
+  const rows = list.filter((r) => r.serial).map((r) => ({ r, ...erpRow(r, s, layout) }))
   return {
     text: rows.map((x) => x.cells.map((c) => c.replace(/[\t\r\n]/g, ' ')).join('\t')).join('\r\n') + '\r\n',
     warnings: rows.flatMap((x) => x.warnings.map((w) => `${partNo(x.r)} ${x.r.name}: ${w}`)),

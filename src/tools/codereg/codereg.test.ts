@@ -125,4 +125,15 @@ describe('품목단가등록', () => {
     expect(line[0]).toBe('')
     expect(line.slice(1)).toEqual(cells)
   })
+
+  it('등록일을 맨 끝으로 옮긴 ERP 화면: 등록일 칸만 맨 끝으로, 칸 수는 그대로', () => {
+    const base = erpRow(req(), settings).cells
+    const moved = erpRow(req(), settings, { regDateLast: true }).cells
+    const at = ERP_COLS.indexOf('등록일')
+    expect(moved).toHaveLength(base.length)
+    expect(moved.slice(0, at)).toEqual(base.slice(0, at))
+    expect(moved.slice(at, -1)).toEqual(base.slice(at + 1))
+    expect(moved.at(-1)).toBe(base[at])
+    expect(moved[ERP_COLS.indexOf('개발담당자') - 1]).toBe(base[ERP_COLS.indexOf('개발담당자')])
+  })
 })
