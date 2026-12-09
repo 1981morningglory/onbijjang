@@ -29,7 +29,8 @@ describe('대량등록 엑셀', () => {
     expect(ws.getRow(1).values).toEqual([undefined, ...TEMPLATE_COLS.map((c) => (c.req ? `${c.label}*` : c.label))])
     expect(ws.getCell(1, 2).value).toBe('제품명*')
     expect(ws.getCell(1, 6).value).toBe('I/B')
-    expect(TEMPLATE_COLS.some((c) => c.key.startsWith('erp.'))).toBe(false)
+    expect(TEMPLATE_COLS.filter((c) => c.key.startsWith('erp.')).map((c) => c.key)).toEqual(['erp.barcode'])
+    expect(TEMPLATE_COLS[TEMPLATE_COLS.findIndex((c) => c.key === 'asset') + 1].key).toBe('erp.barcode')
     for (const k of ['production', 'origin', 'asset', 'grade']) expect(ws.getCell(500, TEMPLATE_COLS.findIndex((c) => c.key === k) + 1).dataValidation?.type).toBe('list')
     const usage = TEMPLATE_COLS.findIndex((c) => c.key === 'usage') + 1
     expect(ws.getCell(2, usage).dataValidation?.formulae?.[0]).toContain('할인점')

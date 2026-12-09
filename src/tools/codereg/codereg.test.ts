@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanRequest } from '../../../server/lib/codereg.mjs'
 import { layoutFromRows } from './layout'
-import { BASE_CODE_VISIBLE, blankRequest, calcOutPrice, codeOrder, ean13, ERP_COLS, erpRow, erpText, priceOrder, priceText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
+import { barcodeOf, BASE_CODE_VISIBLE, GOODS, goodsText, goodsValue, blankRequest, calcOutPrice, codeOrder, ean13, ERP_COLS, erpRow, erpText, priceOrder, priceText, inputOf, labelOf, matches, type CodeRequest, type CodeRequestInput } from './logic'
 
 // 시험용 가짜 값(실제 회사 자료 아님)
 const filled = (): CodeRequestInput => ({
@@ -162,5 +162,23 @@ describe('품목단가등록', () => {
     expect(code).toEqual({ kind: 'code', cols: ['選', '관리사업장', '품번', '품명', '등록일'] })
     expect(layoutFromRows([['', '품명', '품번', '적용시작일']])).toEqual({ kind: 'price', cols: ['품명', '품번', '적용시작일'] })
     expect('error' in layoutFromRows([['a', 'b']])).toBe(true)
+  })
+
+  it('상품 일련번호: 알파벳 1 + 숫자 4, O9999 다음은 P0000', () => {
+    expect(goodsValue('O2960')).toBe(14 * 10000 + 2960)
+    expect(goodsText(goodsValue('O2960') + 1)).toBe('O2961')
+    expect(goodsText(goodsValue('O9999') + 1)).toBe('P0000')
+    expect(goodsText(goodsValue('Z9999') + 1)).toBe(null)
+    expect(goodsValue('12345')).toBe(-1)
+  })
+
+  it('상품은 바코드를 자동으로 만들지 않고, 직접 적어야 등록요청된다', () => {
+    expect(barcodeOf(req({ asset: GOODS, serial: 'O2961' }), settings)).toBe('')
+    expect(barcodeOf(req({ asset: GOODS, serial: 'O2961', erp: { ...req().erp, barcode: '8800000000001' } }), settings)).toBe('8800000000001')
+    expect(barcodeOf(req({ asset: '2' }), settings)).toMatch(/^\d{13}$/)
+    expect(erpRow(req({ asset: GOODS, serial: 'O2961' }), settings).warnings.join(' ')).toContain('상품인데')
+    const input = inputOf(req({ asset: GOODS }))
+    expect(cleanRequest(input).error).toContain('규격(바코드번호)')
+    expect(cleanRequest({ ...input, erp: { ...input.erp, barcode: '8800000000001' } }).error).toBeUndefined()
   })
 })

@@ -16,6 +16,8 @@ import {
   calcOutPrice,
   defaultPriceOptions,
   erpText,
+  GOODS,
+  GOODS_RE,
   inputOf,
   priceText,
   type ErpLayout,
@@ -60,6 +62,13 @@ const fmt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString
 const day = (iso: string) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '')
 const TONE: Record<CodeState, 'brand' | 'warn' | 'neutral'> = { requested: 'warn', done: 'brand', cancelled: 'neutral' }
 
+/** 제품/상품 구분 — 색으로 한눈에 */
+function KindBadge({ asset }: { asset: string }) {
+  if (asset === GOODS) return <span className="inline-flex rounded-full bg-[#fde7c8] px-2 py-0.5 text-xs font-bold text-[#9a4b00]">상품</span>
+  if (asset === '2') return <span className="inline-flex rounded-full bg-[#d9ecff] px-2 py-0.5 text-xs font-bold text-[#1d4f91]">제품</span>
+  return <span className="text-xs text-muted">{labelOf('asset', asset)}</span>
+}
+
 async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text)
@@ -95,12 +104,23 @@ export default function CodeRegTool() {
   }, [])
   useEffect(load, [load])
 
-  const merge = (rs: CodeRequest[]) =>
+  const merge = (rs: CodeRequest[], next?: { upcoming?: number | null; upcomingGoods?: string | null }) =>
     setData((d) => {
       if (!d) return d
       const map = new Map(rs.map((r) => [r.id, r]))
       const known = new Set(d.requests.map((r) => r.id))
-      return { ...d, requests: [...d.requests.map((r) => map.get(r.id) ?? r), ...rs.filter((r) => !known.has(r.id))] }
+      const settings =
+        next && 'upcoming' in next
+          ? {
+              ...d.settings,
+              upcoming: next.upcoming ?? null,
+              upcomingGoods: next.upcomingGoods ?? null,
+              // 발행 담당자 설정 칸도 바로 다음 번호로
+              ...(d.settings.nextSerial !== undefined ? { nextSerial: next.upcoming ?? d.settings.nextSerial } : {}),
+              ...(d.settings.nextGoods !== undefined ? { nextGoods: next.upcomingGoods ?? d.settings.nextGoods } : {}),
+            }
+          : d.settings
+      return { ...d, settings, requests: [...d.requests.map((r) => map.get(r.id) ?? r), ...rs.filter((r) => !known.has(r.id))] }
     })
   const startNew = (from?: CodeRequest) => {
     setEditing({ id: null, input: from ? inputOf(from) : blankRequest() })
@@ -229,7 +249,7 @@ function loadPriceOptions(): PriceOptions {
     return base
   }
 }
-function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[]) => void }) {
+function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[], next?: { upcoming?: number | null; upcomingGoods?: string | null }) => void }) {
   const issuer = data.me.issuer
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -288,8 +308,8 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
     if (!confirm(`${what}을(를) 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`)) return
     setBusy(true)
     try {
-      const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: list.map((r) => r.id), state: 'done' } })
-      onMerge(out.requests)
+      const out = await api<{ requests: CodeRequest[]; upcoming: number | null; upcomingGoods: string | null }>('/codereg/state', { method: 'PATCH', body: { ids: list.map((r) => r.id), state: 'done' } })
+      onMerge(out.requests, out)
       if (filter === 'requested') setFilter('all')
       setPicked(new Set(out.requests.map((r) => r.id)))
       toast.success(`${out.requests.length}건 승인 — 품번 ${out.requests.map(partNo).join(', ')}. 같은 줄의 [코드등록]·[품목단가]로 ERP에 붙여 넣으세요.`)
@@ -299,7 +319,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
       setBusy(false)
     }
   }
-  const head = ['품번', '제품명', '소비자가', '출고율(1)', '용도', '자산구분', '등급', '의뢰자', '의뢰일', '문서번호']
+  const head = ['품번', '제품명', '바코드', '소비자가', '출고율(1)', '용도', '등급', '의뢰자', '의뢰일', '문서번호']
 
   return (
     <div className="flex flex-col gap-3">
@@ -313,9 +333,9 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           등록요청을 보낸 뒤에는 직접 고칠 수 없습니다. 고칠 곳이 있으면 <b>코드발행 담당자에게 연락</b>해 주세요. 담당자가 승인하면 품번 뒤 5자리가 나오고 ‘등록완료’로 바뀝니다.
         </Callout>
       )}
-      {issuer && !data.settings.upcoming && (
-        <Callout tone="warn" title="아직 승인(번호 발행)을 할 수 없습니다">
-          [발행 설정] 탭에서 다음 일련번호(ERP에 마지막으로 쓴 번호 + 1)를 정해 주세요.
+      {issuer && (!data.settings.upcoming || !data.settings.upcomingGoods) && (
+        <Callout tone="warn" title={`아직 ${!data.settings.upcoming && !data.settings.upcomingGoods ? '제품·상품' : !data.settings.upcoming ? '제품' : '상품'} 승인(번호 발행)을 할 수 없습니다`}>
+          [발행 설정] 탭에서 다음 일련번호(ERP에 마지막으로 쓴 번호 + 1)를 정해 주세요. 제품은 숫자 5자리(예: 23015), 상품은 알파벳 1자리 + 숫자 4자리(예: O2961)입니다.
         </Callout>
       )}
       <div className="flex flex-wrap items-end gap-2">
@@ -380,7 +400,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
               텍스트 파일
             </Button>
             <span className="ml-auto text-xs text-muted">
-              다음 발행 번호 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b>
+              다음 발행 번호 · 제품 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b> · 상품 <b className="num text-ink-2">{data.settings.upcomingGoods ?? '미정'}</b>
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
@@ -419,6 +439,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                   </th>
                 )}
                 <th className="px-2 py-2 font-semibold whitespace-nowrap">상태</th>
+                <th className="px-2 py-2 font-semibold whitespace-nowrap">구분</th>
                 {issuer && <th className="px-2 py-2 font-semibold whitespace-nowrap">ERP 복사</th>}
                 {head.map((h) => (
                   <th key={h} className="px-2 py-2 font-semibold whitespace-nowrap">
@@ -444,6 +465,9 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                       <Badge tone={TONE[r.state]}>{STATE_LABEL[r.state]}</Badge>
                     )}
                   </td>
+                  <td className="px-2 py-1.5 whitespace-nowrap">
+                    <KindBadge asset={r.asset} />
+                  </td>
                   {issuer && (
                     <td className="px-2 py-1 whitespace-nowrap">
                       {r.state === 'done' ? (
@@ -468,10 +492,12 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                       <Hi text={r.name} q={q} />
                     </button>
                   </td>
+                  <td className="num px-2 py-1.5 font-semibold whitespace-nowrap">
+                    <Hi text={barcodeOf(r, data.settings)} q={q} />
+                  </td>
                   <td className="num px-2 py-1.5 text-right">{fmt(r.price)}</td>
                   <td className="num px-2 py-1.5 text-right">{r.outRate1 ?? ''}%</td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('usage', r.usage)}</td>
-                  <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('asset', r.asset)}</td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{labelOf('grade', r.grade)}</td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{r.createdBy?.name}</td>
                   <td className="num px-2 py-1.5 whitespace-nowrap">{day(r.createdAt)}</td>
@@ -900,6 +926,8 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
     usage: !f.usage,
     asset: !f.asset,
     grade: !f.grade,
+    // 상품은 고유 바코드를 직접 적는다
+    erp: f.asset === GOODS && !f.erp.barcode,
   }
   const bad = (k: keyof CodeRequestInput) => (tried && missing[k] ? '채워 주세요' : undefined)
   const missCount = Object.values(missing).filter(Boolean).length
@@ -1007,6 +1035,11 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
         <Field label={<Req>자산구분</Req>} error={bad('asset')}>
           {(id) => <Select id={id} value={f.asset} onValue={(v) => set('asset', v)} options={opts('asset')} aria-invalid={!!bad('asset')} />}
         </Field>
+        {f.asset === GOODS && (
+          <Field label={<Req>상품 바코드(규격)</Req>} error={bad('erp')} hint="상품은 그 상품의 고유 바코드를 직접 적습니다(자동으로 만들지 않음).">
+            {(id) => <TextInput id={id} inputMode="numeric" value={f.erp.barcode} onChange={(e) => setErp('barcode', e.target.value.replace(/\D/g, '').slice(0, 20))} aria-invalid={!!bad('erp')} />}
+          </Field>
+        )}
         <Field label={<Req>등급</Req>} error={bad('grade')}>
           {(id) => <Select id={id} value={f.grade} onValue={(v) => set('grade', v)} options={[...opts('grade'), { value: NO_GRADE, label: '선택안함' }]} aria-invalid={!!bad('grade')} />}
         </Field>
@@ -1037,7 +1070,7 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
           <div className="grid gap-4 border-t border-line px-4 py-4 sm:grid-cols-3">
             <Field label="관리사업장">{(id) => <Select id={id} value={f.erp.site} onValue={(v) => setErp('site', v)} options={opts('site').slice(1)} />}</Field>
             <Field label="상태">{(id) => <Select id={id} value={f.erp.status} onValue={(v) => setErp('status', v)} options={opts('status').slice(1)} />}</Field>
-            <Field label="규격(바코드번호)" hint="비우면 8801237 + 일련번호 + 검사 숫자로 자동(EAN-13)">
+            <Field label="규격(바코드번호)" hint={f.asset === GOODS ? '상품은 고유 바코드를 직접 적습니다.' : '비우면 8801237 + 일련번호 + 검사 숫자로 자동(EAN-13)'}>
               {(id) => <TextInput id={id} inputMode="numeric" value={f.erp.barcode} onChange={(e) => setErp('barcode', e.target.value.replace(/\D/g, '').slice(0, 20))} />}
             </Field>
             <Field label="판매등급">{(id) => <TextInput id={id} value={f.erp.salesGrade} onChange={(e) => setErp('salesGrade', e.target.value)} />}</Field>
@@ -1139,6 +1172,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
   const s = data.settings
   const [next, setNext] = useState<number | null>(s.nextSerial ?? null)
   const [prefix, setPrefix] = useState(s.barcodePrefix ?? '')
+  const [goods, setGoods] = useState(s.nextGoods ?? '')
   const [peopleText, setPeopleText] = useState(() =>
     Object.entries(s.people ?? {})
       .sort(([a], [b]) => a.localeCompare(b, 'ko'))
@@ -1173,7 +1207,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
     <div className="flex flex-col gap-5">
       <MyLayoutSection data={data} onData={onData} />
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
-        <Field label="다음 일련번호(뒤 5자리)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
+        <Field label="제품 다음 일련번호(뒤 5자리 숫자)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
           {(id) => (
             <div className="flex gap-2">
               <NumberInput id={id} value={next} onValue={setNext} />
@@ -1183,7 +1217,20 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
             </div>
           )}
         </Field>
-        <Field label="바코드 앞자리(7자리)" hint="규격(바코드번호)을 앞자리 7 + 일련번호 5 + 검사 숫자(EAN-13)로 자동으로 만듭니다. 비우면 기본값 8801237을 씁니다.">
+        <Field
+          label="상품 다음 일련번호(알파벳 1 + 숫자 4)"
+          hint={`예: O2961 → 다음은 O2962, O9999 다음은 P0000. 이 앱이 발행한 가장 뒤 상품 번호: ${s.maxGoodsIssued ?? '없음'}`}
+        >
+          {(id) => (
+            <div className="flex gap-2">
+              <TextInput id={id} maxLength={5} value={goods} onChange={(e) => setGoods(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} placeholder="O2961" className="num" />
+              <Button loading={busy === 'goods'} disabled={!GOODS_RE.test(goods)} onClick={() => save({ nextGoods: goods }, 'goods')}>
+                저장
+              </Button>
+            </div>
+          )}
+        </Field>
+        <Field label="바코드 앞자리(7자리)" hint="제품의 규격(바코드번호)을 앞자리 7 + 일련번호 5 + 검사 숫자(EAN-13)로 자동으로 만듭니다. 상품은 고유 바코드를 직접 넣습니다. 비우면 기본값 8801237을 씁니다.">
           {(id) => (
             <div className="flex gap-2">
               <TextInput id={id} inputMode="numeric" maxLength={7} value={prefix} onChange={(e) => setPrefix(e.target.value.replace(/\D/g, ''))} className="num" />

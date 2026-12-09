@@ -1,8 +1,10 @@
 // 코드등록 — 제품코드등록의뢰 자료 모양과 ERP 붙여넣기 글 만들기.
 // ERP 그리드는 복사할 때와 같은 모양(행 번호 자리 빈 칸 + 136칸, 드롭다운은 ‘글자 + 공백 50칸 + 코드’, 체크박스 0/1)이면 붙여넣기를 받는다.
-import { NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
+import { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
 
-export { NO_GRADE, OPTIONS }
+export { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS }
+/** 상품(자산구분 1)인지 */
+export const isGoods = (r: { asset: string }) => r.asset === GOODS
 export type { OptionKey }
 
 export interface ErpExtra {
@@ -49,7 +51,7 @@ export interface Person {
 export interface CodeRequest extends CodeRequestInput {
   id: string
   docNo: string
-  /** 품번 뒤 5자리 — 발행 담당자가 승인할 때 나온다(그 전에는 빈 글자) */
+  /** 품번 뒤 5자리 — 발행 담당자가 승인할 때 나온다(그 전에는 빈 글자). 제품은 숫자 5자리, 상품은 알파벳 1 + 숫자 4(O2961) */
   serial: string
   state: CodeState
   createdAt: string
@@ -62,9 +64,13 @@ export interface CodeRequest extends CodeRequestInput {
 /** 의뢰자에게는 upcoming·classes(이름만)·peopleNames 만, 발행 담당자에게는 나머지도 */
 export interface CodeSettings {
   upcoming: number | null
+  /** 상품 다음 번호(O2961) */
+  upcomingGoods?: string | null
   classes: Record<string, { codes: string[]; names: string[] }>
   peopleNames: string[]
   nextSerial?: number | null
+  nextGoods?: string | null
+  maxGoodsIssued?: string | null
   barcodePrefix?: string
   people?: Record<string, string>
   usedCount?: number
@@ -127,7 +133,9 @@ export function ean13(body12: string): string {
 /** 회사 바코드 앞 7자리(기본). 발행 설정에서 바꿀 수 있다 */
 export const DEFAULT_BARCODE_PREFIX = '8801237'
 /** 규격(바코드번호): 직접 적은 값이 없으면 앞 7자리 + 일련번호 5자리 + 검사 숫자(EAN-13) */
-export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) => r.erp.barcode || (r.serial ? ean13((s.barcodePrefix || DEFAULT_BARCODE_PREFIX) + r.serial) : '')
+/** 상품은 직접 적은 고유 바코드만(자동으로 만들지 않음) */
+export const barcodeOf = (r: CodeRequest, s: Pick<ErpSettings, 'barcodePrefix'>) =>
+  r.erp.barcode || (!isGoods(r) && /^\d{5}$/.test(r.serial) ? ean13((s.barcodePrefix || DEFAULT_BARCODE_PREFIX) + r.serial) : '')
 
 // ── ERP 136칸 ─────────────────────────────────────────
 const SP50 = ' '.repeat(50)
@@ -274,7 +282,7 @@ export function erpRow(r: CodeRequest, s: ErpSettings, layout: ErpLayout = {}): 
     if (id) v[idCol] = id
     else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
   }
-  if (!v['규격(바코드번호)']) warnings.push('규격(바코드번호)이 비어 있습니다.')
+  if (!v['규격(바코드번호)']) warnings.push(isGoods(r) ? '상품인데 규격(바코드번호)이 비어 있습니다. 고유 바코드를 넣어 주세요.' : '규격(바코드번호)이 비어 있습니다.')
   const base = ERP_COLS.map((c) => v[c] ?? '')
   const cells = layout.code?.length ? codeOrder(layout.code).map((i) => (i == null ? '' : base[i])) : base
   return { cells, warnings }
@@ -294,7 +302,7 @@ const norm = (t: string) => t.toLowerCase().replace(/\s+/g, '')
 export function matches(r: CodeRequest, q: string) {
   const k = norm(q)
   if (!k) return true
-  return norm([partNo(r), r.name, r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
+  return norm([partNo(r), r.name, r.erp?.barcode ?? '', r.docNo, r.createdBy?.name ?? '', r.oldCode, labelOf('usage', r.usage)].join(' ')).includes(k)
 }
 
 // ── 품목단가등록 그리드 ─────────────────────────────────
