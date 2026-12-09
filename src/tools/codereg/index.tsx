@@ -9,6 +9,7 @@ import { downloadBlob } from '@/lib/files'
 import { Badge, Button, Callout, Checkbox, Dialog, Dropzone, EmptyState, Field, NumberInput, Segmented, Select, Spinner, Tabs, Textarea, TextInput, toast } from '@/ui'
 import { Hi } from '../poreq/Hi'
 import { buildBulkTemplate, parseBulk, type BulkRow } from './bulk'
+import { NextNumberBoard } from './DotBoard'
 import { readLayoutFile } from './layout'
 import {
   barcodeOf,
@@ -359,6 +360,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {issuer && <NextNumberBoard product={data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : null} goods={data.settings.upcomingGoods ?? null} />}
         <Button icon={FileUp} onClick={() => setBulkOpen(true)} className="border-brand/50! bg-brand-soft! font-bold text-brand-ink! hover:border-brand!">
           대량등록
         </Button>
@@ -398,9 +400,6 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             >
               텍스트 파일
             </Button>
-            <span className="ml-auto text-xs text-muted">
-              다음 발행 번호 · 제품 <b className="num text-ink-2">{data.settings.upcoming ? String(data.settings.upcoming).padStart(5, '0') : '미정'}</b> · 상품 <b className="num text-ink-2">{data.settings.upcomingGoods ?? '미정'}</b>
-            </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line/70 pt-2 text-xs text-muted">
             <span className="font-semibold text-ink-2">품목단가 값</span>
