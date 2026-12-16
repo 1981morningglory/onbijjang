@@ -18,6 +18,16 @@ describe('발주서 읽기', () => {
   it('필수 열이 없으면 멈춘다', () => {
     expect(readPo('주문번호,상품\n1,2').error).toContain('쿠팡 발주서 형식이 아니에요')
   })
+  it('엑셀로 저장해 바코드가 지수(8.80124E+12)로 바뀐 CSV 는 이유를 알려주고 멈춘다', () => {
+    const text = [HEAD, line('1', '100', '젤펜', '8.80124E+12', '인천4', 1, 1, 1100, 1000), line('2', '200', '노트', 'R2149001', '고양1', 1, 1, 1100, 1000)].join('\n')
+    const { rows, error } = readPo(text)
+    expect(rows).toEqual([])
+    expect(error).toContain('엑셀로 열었다 저장한 CSV')
+    expect(error).toContain('8.80124E+12')
+    expect(error).toContain('허브에서 CSV를 다시 받아')
+    // 글자로 시작하는 바코드·평범한 숫자 바코드는 그대로 통과
+    expect(readPo([HEAD, line('1', '100', '젤펜', '8801000000001', '인천4', 1, 1, 1100, 1000)].join('\n')).error).toBeUndefined()
+  })
 })
 
 /** 센터 n곳, 센터마다 상품 k개짜리 시험 행 */
@@ -85,7 +95,13 @@ describe('엑셀', () => {
     await wb.xlsx.load(x.data)
     expect(wb.worksheets.map((w) => w.name)).toEqual(['SKU합계', '상품목록'])
     const ps = wb.getWorksheet('상품목록')!
-    expect(ps.pageSetup).toMatchObject({ paperSize: 9, scale: 62, orientation: 'portrait', horizontalCentered: true })
+    const print = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 } }
+    expect(ps.pageSetup).toMatchObject({ ...print, horizontalCentered: true })
+    expect(wb.getWorksheet('SKU합계')!.pageSetup).toMatchObject(print)
+    // 센터별 쪽 나누기는 그대로
+    const xml = await (await (await import('jszip')).default.loadAsync(x.data)).file('xl/worksheets/sheet2.xml')!.async('string')
+    expect(xml).toContain('<rowBreaks')
+    expect(xml).toMatch(/<pageSetUpPr fitToPage="1"/)
     expect(ps.getRow(1).height).toBe(28)
     expect(ps.getCell('A1').fill).toMatchObject({ fgColor: { argb: 'FFC0C0C0' } })
     // SKU합계는 확정금액 많은 순 + 합계

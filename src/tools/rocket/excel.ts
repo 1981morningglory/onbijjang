@@ -6,6 +6,15 @@ import { ea, group, layoutProducts, productItems, type Group, type PoRow } from 
 
 /** 회계 서식(0 은 ‘-’) */
 const ACC = '_-* #,##0_-;\\-* #,##0_-;_-* "-"_-;_-@_-'
+/** 두 시트 공통 인쇄 설정: A4 세로, 여백 '보통'(위·아래 1.9cm, 좌·우 1.8cm), 모든 열을 한 페이지 너비에 맞춤(높이는 필요한 만큼) */
+export const PRINT = {
+  paperSize: 9,
+  orientation: 'portrait',
+  fitToPage: true,
+  fitToWidth: 1,
+  fitToHeight: 0,
+  margins: { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 },
+} as const
 export const SKU_HEAD = ['SKU ID', '상품명', '바코드', '센터수', '발주수량', '확정수량', '미확정수량', '발주금액(VAT별도)', '확정금액(VAT별도)', '미확정금액(VAT별도)']
 
 export interface BuiltExcel {
@@ -27,7 +36,7 @@ export async function buildExcel(view: PoRow[], skus: Group[], searching: boolea
 
   // ── 1. SKU합계: 확정금액 많은 순, 맨 아래 합계 ─────────
   const G = [...skus].sort((a, b) => b.camt - a.camt)
-  const ws = wb.addWorksheet('SKU합계')
+  const ws = wb.addWorksheet('SKU합계', { pageSetup: { ...PRINT } })
   // 열 너비는 원래 아티팩트 파일과 같은 실제 값(문자 수 + 여백)
   ws.columns = [11, 52, 15, 7, 10, 10, 10, 16, 16, 16].map((w) => ({ width: w + 0.83203125 }))
   ws.addRow(SKU_HEAD)
@@ -40,7 +49,7 @@ export async function buildExcel(view: PoRow[], skus: Group[], searching: boolea
   // ── 2. 상품목록: 센터·SKU 합침, 43줄 페이지, 센터마다 빈 줄 2 + 머리글 ─────
   const { lines, breaks } = layoutProducts(productItems(view))
   const ps = wb.addWorksheet('상품목록', {
-    pageSetup: { paperSize: 9, orientation: 'portrait', scale: 62, fitToPage: false, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } },
+    pageSetup: { ...PRINT, horizontalCentered: true },
   })
   ps.columns = [11.83203125, 17.83203125, 91.43359375, 10.83203125, 22.234375].map((width) => ({ width }))
   styleList(ps, lines)

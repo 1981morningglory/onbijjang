@@ -115,8 +115,18 @@ export function readPo(text: string): { rows: PoRow[]; error?: string } {
         gross: num(g(r, '총발주 매입금')) || q * pv,
       }
     })
+  // 엑셀로 열었다 저장한 CSV: 숫자 바코드가 8.80124E+12 처럼 지수로 바뀌어 원래 값을 되살릴 수 없어요.
+  const broken = rows.filter((r) => SCI_RE.test(r.bc.trim()))
+  if (broken.length)
+    return {
+      rows: [],
+      error: `엑셀로 열었다 저장한 CSV 같아요: 바코드 ${broken.length}건이 ${broken[0].bc.trim()} 처럼 지수 형태로 바뀌었어요. 허브에서 CSV를 다시 받아 엑셀로 열지 말고 바로 올려 주세요.`,
+    }
   return { rows }
 }
+
+/** 엑셀이 긴 숫자를 지수로 바꾼 값(8.80124E+12, 8.8E12 등) */
+export const SCI_RE = /^\d+(\.\d+)?E\+?\d+$/i
 
 export interface Group {
   k: string
