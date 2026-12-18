@@ -11,7 +11,7 @@ import { Hi } from '../poreq/Hi'
 import { buildBulkTemplate, parseBulk, type BulkRow } from './bulk'
 import { NextNumberBoard } from './DotBoard'
 import { fillFrom } from './groupware'
-import { GroupwareImport, type GroupwareRead } from './GroupwareImport'
+import { GroupwareImport, GroupwareTextImport, type GroupwareRead } from './GroupwareImport'
 import { readLayoutFile } from './layout'
 import {
   barcodeOf,
@@ -903,15 +903,15 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
   const [busy, setBusy] = useState(false)
   const [tried, setTried] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [gw, setGw] = useState<{ filled: string[]; missed: string[]; partNo: string; image: string } | null>(null)
-  useEffect(() => () => void (gw && URL.revokeObjectURL(gw.image)), [gw])
+  const [gw, setGw] = useState<{ filled: string[]; missed: string[]; partNo: string; image?: string } | null>(null)
+  useEffect(() => () => void (gw?.image && URL.revokeObjectURL(gw.image)), [gw])
   const fromGroupware = ({ read, image }: GroupwareRead) => {
     const r = fillFrom(read, f)
     setF(r.input)
     setAutoPrice(r.input.outPrice1 == null || r.input.outPrice1 === calcOutPrice(r.input.price, r.input.outRate1))
     setGw({ filled: r.filled, missed: r.missed, partNo: r.partNo, image })
     setTried(r.missed.length > 0)
-    toast.success(`그룹웨어 캡처에서 ${r.filled.length}칸을 채웠어요. 확인한 뒤 요청을 보내 주세요.`)
+    toast.success(`그룹웨어 ${image ? '캡처' : '텍스트'}에서 ${r.filled.length}칸을 채웠어요. 확인한 뒤 요청을 보내 주세요.`)
   }
   const set = <K extends keyof CodeRequestInput>(k: K, v: CodeRequestInput[K]) =>
     setF((p) => {
@@ -968,24 +968,27 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
         <b className="text-danger">빨간 제목</b>은 필수, 검은 제목은 선택입니다. 필수 항목을 다 채워야 등록요청을 보낼 수 있습니다. 코드발행 담당자가 승인하면 품번 뒤 5자리(아트번호)가 발행되고 ‘등록완료’가 됩니다. <b>요청한 뒤에는 직접 고칠 수 없으니</b> 보내기 전에 한 번 더 확인해 주세요.
       </Callout>
       {!editing.id && (
-        <div className="-mt-3 flex justify-end">
+        <div className="-mt-3 flex flex-wrap justify-end gap-1">
+          <GroupwareTextImport onRead={fromGroupware} />
           <GroupwareImport onRead={fromGroupware} />
         </div>
       )}
       {gw && (
         <Callout tone={gw.missed.length ? 'warn' : 'success'}>
           <div className="flex gap-3">
-            <a href={gw.image} target="_blank" rel="noreferrer" title="캡처 크게 보기" className="shrink-0">
-              <img src={gw.image} alt="붙여넣은 그룹웨어 캡처" className="h-20 w-auto rounded border border-line" />
-            </a>
+            {gw.image && (
+              <a href={gw.image} target="_blank" rel="noreferrer" title="캡처 크게 보기" className="shrink-0">
+                <img src={gw.image} alt="붙여넣은 그룹웨어 캡처" className="h-20 w-auto rounded border border-line" />
+              </a>
+            )}
             <div className="min-w-0 text-sm">
-              그룹웨어 캡처에서 <b>{gw.filled.length}칸</b>을 채웠어요. 글자 인식이라 틀릴 수 있으니 캡처와 비교해 확인한 뒤 요청을 보내 주세요.
+              그룹웨어 {gw.image ? '캡처' : '텍스트'}에서 <b>{gw.filled.length}칸</b>을 채웠어요. {gw.image ? '글자 인식이라 틀릴 수 있으니 캡처와 비교해 확인한 뒤 요청을 보내 주세요.' : '확인한 뒤 요청을 보내 주세요.'}
               {gw.missed.length > 0 && (
                 <div className="mt-1 text-danger">
-                  읽지 못한 필수 칸: {gw.missed.join(', ')}
+                  비어 있는 필수 칸: {gw.missed.join(', ')}
                 </div>
               )}
-              {/\d{5}-\w{5}/.test(gw.partNo) && <div className="mt-1 text-muted">캡처의 품번({gw.partNo})에서는 앞 5자리만 쓰고, 뒤 5자리는 승인할 때 새로 발행돼요.</div>}
+              {/\d{5}-\w{5}/.test(gw.partNo) && <div className="mt-1 text-muted">{gw.image ? '캡처' : '그룹웨어'}의 품번({gw.partNo})에서는 앞 5자리만 쓰고, 뒤 5자리는 승인할 때 새로 발행돼요.</div>}
             </div>
           </div>
         </Callout>

@@ -1,14 +1,14 @@
 // 그룹웨어 이미지등록의뢰 — 그룹웨어 의뢰 화면 캡처를 붙여넣으면 글자를 읽어 의뢰서 칸을 채운다(브라우저 안에서, 외부 AI 없이).
-import { ClipboardPaste, ImagePlus } from 'lucide-react'
+import { ClipboardPaste, ImagePlus, TextCursorInput } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { makeCanvas } from '@/lib/image'
-import { Button, Dialog, Spinner, toast } from '@/ui'
-import type { FieldKey } from './groupware'
+import { Button, Dialog, Spinner, Textarea, toast } from '@/ui'
+import { parseGroupwareText, type FieldKey } from './groupware'
 
 export interface GroupwareRead {
   read: Partial<Record<FieldKey, string>>
-  /** 붙여넣은 캡처(확인용 미리보기) */
-  image: string
+  /** 붙여넣은 캡처(확인용 미리보기). 텍스트로 붙여넣었으면 없음 */
+  image?: string
 }
 
 async function readImage(file: Blob, onProgress: (s: string) => void): Promise<Partial<Record<FieldKey, string>>> {
@@ -102,6 +102,52 @@ export function GroupwareImport({ onRead }: { onRead: (r: GroupwareRead) => void
             }}
           />
           <p className="text-xs text-muted">읽은 내용은 의뢰서 칸에 그대로 채워져요. 글자 인식이라 틀릴 수 있으니 확인한 뒤 요청을 보내 주세요. 캡처는 화면 배율 100% 이상에서 해 주세요.</p>
+        </div>
+      </Dialog>
+    </>
+  )
+}
+
+/** 그룹웨어 텍스트 붙여넣기 — 화면 글을 복사해 붙여넣으면 제목을 찾아 그대로 채운다(글자 인식 없이 정확) */
+export function GroupwareTextImport({ onRead }: { onRead: (r: GroupwareRead) => void }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const apply = (t: string) => {
+    const read = parseGroupwareText(t)
+    if (!Object.keys(read).length) return toast.warn('그룹웨어 의뢰 화면의 글이 아니에요. 등록자부터 대량등록까지 복사해 붙여넣어 주세요.')
+    onRead({ read })
+    setText('')
+    setOpen(false)
+  }
+  return (
+    <>
+      <Button size="sm" variant="ghost" icon={TextCursorInput} className="h-7 px-2 text-xs text-muted" onClick={() => setOpen(true)}>
+        그룹웨어 텍스트 붙여넣기
+      </Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="그룹웨어 텍스트 붙여넣기" size="sm">
+        <div className="flex flex-col gap-2 p-5">
+          <p className="text-xs text-muted">등록자부터 대량등록까지 텍스트를 복사후 붙여넣으세요</p>
+          <Textarea
+            aria-label="그룹웨어 의뢰 화면 텍스트"
+            autoFocus
+            rows={8}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const t = e.clipboardData.getData('text/plain')
+              if (!t) return
+              e.preventDefault()
+              setText(t)
+              apply(t)
+            }}
+            placeholder={'등록자\n홍길동 디자이너\n…\n대량등록'}
+            className="text-sm"
+          />
+          <div className="flex justify-end">
+            <Button size="sm" variant="primary" disabled={!text.trim()} onClick={() => apply(text)}>
+              입력하기
+            </Button>
+          </div>
         </div>
       </Dialog>
     </>

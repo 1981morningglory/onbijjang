@@ -375,3 +375,33 @@ export function mergeLatin(korText: string, korWords: Sym[][], eng: Sym[]): stri
   }
   return (out + rest).replace(/\s+/g, ' ').trim()
 }
+
+// ── 텍스트 붙여넣기 ──
+// 그룹웨어 화면에서 ‘등록자’부터 ‘대량등록’까지 복사한 글: 제목 한 줄, 값 한 줄(값이 없으면 바로 다음 제목).
+// 표에서 복사해 ‘제목<Tab>값’ 처럼 한 줄에 붙어 오는 경우도 받는다.
+const labelKey = (s: string) => s.replace(/\s+/g, '').toUpperCase()
+const LABEL_OF = new Map(GW_FIELDS.map((f) => [labelKey(f.label), f]))
+
+/** 복사한 글 → 칸별 글자. 알아본 제목이 하나도 없으면 빈 객체 */
+export function parseGroupwareText(text: string): Partial<Record<FieldKey, string>> {
+  const read: Partial<Record<FieldKey, string>> = {}
+  let cur: FieldDef | null = null
+  let vals: string[] = []
+  const flush = () => {
+    if (cur?.key && vals.length) read[cur.key] = vals.join(' ').replace(/\s+/g, ' ').trim()
+    vals = []
+  }
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    for (const cell of raw.split('\t')) {
+      const line = cell.trim()
+      if (!line) continue
+      const def = LABEL_OF.get(labelKey(line))
+      if (def) {
+        flush()
+        cur = def
+      } else if (cur) vals.push(line)
+    }
+  }
+  flush()
+  return read
+}
