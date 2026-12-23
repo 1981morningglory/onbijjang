@@ -4,7 +4,7 @@
 // - 발행 담당자: 관리자가 지정한 계정 + 코드등록 전용 비밀번호로 입장한 사람. 이 앱 안에서만 관리자 역할(승인·고치기·반려·설정).
 // - 관리자(온비짱): 발행 담당자 계정과 전용 비밀번호만 정한다(승인하려면 자기도 담당자로 지정하고 입장해야 함).
 // 상태: requested(등록요청중) → done(등록완료: 승인 때 품번 뒤 5자리 발행) / cancelled(반려·취소).
-// 일련번호는 서버가 한 줄로 세워 발행하고, 취소해도 다시 쓰지 않는다. ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 건너뛴다.
+// 일련번호는 서버가 한 줄로 세워 발행하고, 반려·취소·삭제하면 그 번호는 비워진다(발행 설정에서 그 번호로 정하면 다시 발행). ERP 자료를 붙여 넣으면 이미 쓴 번호를 배워 건너뛴다.
 // 저장: 데이터 폴더 codereg/requests.json, codereg/settings.json, codereg/secret
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -102,7 +102,18 @@ export default async function coderegRoutes(app, ctx) {
   const requireIssuer = (req, res, next) => (isIssuer(req) ? next() : res.status(403).json({ error: '코드발행 담당자만 할 수 있습니다. [발행 담당자 입장]에서 전용 비밀번호를 넣어 주세요.' }))
   const hashPass = (code, salt) => crypto.scryptSync(code, salt, 64).toString('hex')
 
-  const issuedSerials = () => list.map((r) => Number(r.serial)).filter((n) => Number.isFinite(n) && n > 0)
+  // 반려·취소된 의뢰서의 번호는 비워진 번호다 — 발행 설정에서 그 번호로 정하면 다시 발행할 수 있다
+  const active = () => list.filter((r) => r.state !== 'cancelled')
+  const issuedSerials = () => active().map((r) => Number(r.serial)).filter((n) => Number.isFinite(n) && n > 0)
+  /** 반려·취소로 비워진 번호(지금 다른 의뢰서가 쓰지 않는 것만) */
+  const freedSerials = () => {
+    const held = new Set(issuedSerials())
+    return [...new Set(list.filter((r) => r.state === 'cancelled').map((r) => Number(r.serial)).filter((n) => Number.isFinite(n) && n > 0 && !held.has(n) && !settings.used.includes(n)))].sort((a, b) => a - b)
+  }
+  const freedGoods = () => {
+    const held = new Set(issuedGoods())
+    return [...new Set(list.filter((r) => r.state === 'cancelled').map((r) => goodsValue(r.serial)).filter((n) => n >= 0 && !held.has(n)))].sort((a, b) => a - b)
+  }
   const usedSet = () => new Set([...issuedSerials(), ...settings.used])
   const maxOf = (a) => a.reduce((m, n) => (n > m ? n : m), 0)
   /** 다음에 발행될 번호(이미 쓴 번호는 건너뜀) */
@@ -113,7 +124,7 @@ export default async function coderegRoutes(app, ctx) {
     return n <= MAX_SERIAL ? n : null
   }
   // 상품 일련번호(O2961 처럼 알파벳 1 + 숫자 4). 제품 번호(숫자 5자리)와 따로 센다
-  const issuedGoods = () => list.map((r) => goodsValue(r.serial)).filter((n) => n >= 0)
+  const issuedGoods = () => active().map((r) => goodsValue(r.serial)).filter((n) => n >= 0)
   const peekGoods = (used = new Set(issuedGoods())) => {
     let n = goodsValue(settings.nextGoods ?? '')
     if (n < 0) return null
@@ -133,9 +144,9 @@ export default async function coderegRoutes(app, ctx) {
         upcomingGoods: peekGoods(),
         classes: Object.fromEntries(Object.entries(settings.classes).map(([k, c]) => [k, issuer ? c : { codes: [], names: c.names }])),
         peopleNames: names,
-        ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix || DEFAULT_BARCODE, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()), nextGoods: settings.nextGoods ?? null, maxGoodsIssued: issuedGoods().length ? goodsText(maxOf(issuedGoods())) : null } : {}),
+        ...(issuer ? { nextSerial: settings.nextSerial, barcodePrefix: settings.barcodePrefix || DEFAULT_BARCODE, people: settings.people, usedCount: settings.used.length, maxUsed: maxOf(settings.used), maxIssued: maxOf(issuedSerials()), nextGoods: settings.nextGoods ?? null, maxGoodsIssued: issuedGoods().length ? goodsText(maxOf(issuedGoods())) : null, freed: freedSerials().map((n) => String(n).padStart(5, '0')), freedGoods: freedGoods().map(goodsText) } : {}),
       },
-      me: { ...who(req), admin: isAdmin(req), issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass, layout: settings.layouts?.[layoutKey(req)] ?? null },
+      me: { ...who(req), admin: isAdmin(req), canDelete: isAdmin(req) || issuer, issuerAccount: isIssuerAccount(req), issuer, ready: settings.issuers.length > 0 && !!settings.pass, layout: settings.layouts?.[layoutKey(req)] ?? null },
     }
   }
 
@@ -264,6 +275,7 @@ export default async function coderegRoutes(app, ctx) {
     if (!['requested', 'done', 'cancelled'].includes(state) || !ids.length) return res.status(400).json({ error: '바꿀 의뢰서와 상태를 골라 주세요.' })
     let fail = null
     let out = []
+    const dropped = new Set()
     await serial(async () => {
       const at = new Date().toISOString()
       const by = who(req)
@@ -272,12 +284,29 @@ export default async function coderegRoutes(app, ctx) {
         fail = [404, '의뢰서를 찾지 못했습니다.']
         return
       }
+      // 반려된 의뢰서를 되살릴 때: 그 번호를 그사이 다른 의뢰서가 받았으면 번호를 비운다(승인할 때 새로 발행)
+      if (state !== 'cancelled') {
+        const heldN = new Set(issuedSerials())
+        const heldG = new Set(issuedGoods())
+        for (const r of targets.filter((x) => x.state === 'cancelled' && x.serial)) {
+          const isG = goodsValue(r.serial) >= 0
+          const v = isG ? goodsValue(r.serial) : Number(r.serial)
+          const held = isG ? heldG : heldN
+          if (held.has(v) || (!isG && settings.used.includes(v))) dropped.add(r.id)
+          else held.add(v)
+        }
+      }
+      const serialOf = (r) => (dropped.has(r.id) ? '' : r.serial)
       const fresh = new Map()
       let need = 0
       if (state === 'done') {
         const used = usedSet()
         const usedG = new Set(issuedGoods())
-        for (const r of targets.filter((x) => !x.serial)) {
+        for (const r of targets.filter((x) => x.state === 'cancelled' && serialOf(x))) {
+          if (goodsValue(r.serial) >= 0) usedG.add(goodsValue(r.serial))
+          else used.add(Number(r.serial))
+        }
+        for (const r of targets.filter((x) => !serialOf(x))) {
           need++
           if (r.asset === GOODS) {
             const g = peekGoods(usedG)
@@ -302,8 +331,8 @@ export default async function coderegRoutes(app, ctx) {
       }
       const map = new Map()
       for (const r of targets) {
-        const next = { ...r, state, stateAt: at, stateBy: by }
-        if (state === 'done' && !r.serial) next.serial = fresh.get(r.id)
+        const next = { ...r, state, stateAt: at, stateBy: by, serial: serialOf(r) }
+        if (state === 'done' && !next.serial) next.serial = fresh.get(r.id)
         map.set(r.id, next)
       }
       list = list.map((r) => map.get(r.id) ?? r)
@@ -312,7 +341,23 @@ export default async function coderegRoutes(app, ctx) {
       if (need) await write(SFILE, settings)
     })
     if (fail) return res.status(fail[0]).json({ error: fail[1] })
-    res.json({ requests: out, upcoming: peekSerial(), upcomingGoods: peekGoods() })
+    res.json({ requests: out, upcoming: peekSerial(), upcomingGoods: peekGoods(), dropped: [...dropped] })
+  })
+
+  // 삭제 — 잘못 입력한 의뢰서를 상태와 상관없이 지운다(전체마스터·입장한 발행 담당자). 번호는 비워져 다시 쓸 수 있다
+  app.post('/api/codereg/delete', requireCode, async (req, res) => {
+    if (!isAdmin(req) && !isIssuer(req)) return res.status(403).json({ error: '삭제는 전체마스터와 코드발행 담당자만 할 수 있습니다.' })
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((x) => typeof x === 'string' && ID_RE.test(x)).slice(0, 500) : []
+    if (!ids.length) return res.status(400).json({ error: '지울 의뢰서를 골라 주세요.' })
+    let removed = []
+    await serial(async () => {
+      removed = list.filter((r) => ids.includes(r.id)).map((r) => r.id)
+      if (!removed.length) return
+      list = list.filter((r) => !ids.includes(r.id))
+      await write(FILE, list)
+    })
+    if (!removed.length) return res.status(404).json({ error: '의뢰서를 찾지 못했습니다.' })
+    res.json({ removed, upcoming: peekSerial(), upcomingGoods: peekGoods() })
   })
 
   // ── 나의 ERP 환경(발행 담당자가 자기 계정에 등록) ─────────
@@ -356,9 +401,10 @@ export default async function coderegRoutes(app, ctx) {
           fail = '다음 일련번호는 1~99999 사이의 숫자로 적어 주세요.'
           return
         }
-        const floor = maxOf(issuedSerials())
-        if (n <= floor) {
-          fail = `이 앱에서 이미 ${String(floor).padStart(5, '0')}번까지 발행했습니다. 그보다 큰 번호로 정해 주세요.`
+        // 지금 다른 의뢰서가 쓰고 있는 번호만 막는다. 반려·취소로 비워진 번호나 빈 틈으로는 내려가도 된다(쓰인 번호는 발행 때 건너뜀)
+        const holder = active().find((r) => Number(r.serial) === n)
+        if (holder) {
+          fail = `${String(n).padStart(5, '0')}번은 ‘${holder.name}’ 의뢰서가 쓰고 있습니다. 다른 번호로 정해 주세요.`
           return
         }
         settings.nextSerial = n
@@ -369,9 +415,9 @@ export default async function coderegRoutes(app, ctx) {
           fail = '상품 다음 일련번호는 알파벳 1자리 + 숫자 4자리로 적어 주세요(예: O2961).'
           return
         }
-        const top = issuedGoods().length ? maxOf(issuedGoods()) : -1
-        if (goodsValue(g) <= top) {
-          fail = `이 앱에서 이미 상품 번호 ${goodsText(top)}까지 발행했습니다. 그보다 뒤 번호로 정해 주세요.`
+        const holder = active().find((r) => r.serial === g)
+        if (holder) {
+          fail = `상품 번호 ${g}은(는) ‘${holder.name}’ 의뢰서가 쓰고 있습니다. 다른 번호로 정해 주세요.`
           return
         }
         settings.nextGoods = g

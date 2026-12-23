@@ -2,7 +2,7 @@
 // 발행 담당자(관리자가 지정한 계정 + 전용 비밀번호로 입장)가 승인하면 뒤 5자리(아트번호)가 겹치지 않게 발행되어 ‘등록완료’가 된다.
 // 승인된 의뢰서는 [ERP 붙여넣기용 복사]로 ERP 코드등록 그리드에 그대로 붙여 넣는다(드롭다운·체크박스·숨은 칸까지 ERP 복사본과 같은 모양).
 import clsx from 'clsx'
-import { CheckCheck, ClipboardCopy, FileSpreadsheet, FileUp, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
+import { CheckCheck, ClipboardCopy, Trash2, FileSpreadsheet, FileUp, Copy, Download, FilePlus2, KeyRound, List, LockKeyhole, LogOut, Pencil, RotateCcw, Save, Search, Send, Settings, ShieldCheck, Stamp, UserCog, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/files'
@@ -50,6 +50,8 @@ interface Me {
   issuer: boolean
   /** 담당자·비밀번호가 정해져 있음 */
   ready: boolean
+  /** 의뢰서 삭제(전체마스터·입장한 발행 담당자) */
+  canDelete?: boolean
   /** 나의 ERP 환경(이 계정의 ERP 화면 칸 순서). 없으면 기본 배치 */
   layout?: MyLayout | null
 }
@@ -235,6 +237,11 @@ export default function CodeRegTool() {
             startNew(r)
           }}
           onMerge={merge}
+          onRemoved={() => {
+            setOpen(null)
+            load()
+          }}
+          onReload={load}
         />
       )}
     </div>
@@ -733,9 +740,41 @@ function UnlockDialog({ ready, onClose, onDone }: { ready: boolean; onClose: () 
 }
 
 // ── 상세 ──────────────────────────────────────────────
-function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: CodeRequest; data: Data; onClose: () => void; onEdit: (r: CodeRequest) => void; onCopyNew: (r: CodeRequest) => void; onMerge: (rs: CodeRequest[]) => void }) {
+function DetailDialog({
+  r,
+  data,
+  onClose,
+  onEdit,
+  onCopyNew,
+  onMerge,
+  onRemoved,
+  onReload,
+}: {
+  r: CodeRequest
+  data: Data
+  onClose: () => void
+  onEdit: (r: CodeRequest) => void
+  onCopyNew: (r: CodeRequest) => void
+  onMerge: (rs: CodeRequest[]) => void
+  onRemoved: () => void
+  onReload: () => void
+}) {
   const issuer = data.me.issuer
   const [busy, setBusy] = useState(false)
+  const remove = async () => {
+    const what = r.serial ? `품번 ${partNo(r)} ‘${r.name}’` : `‘${r.name}’`
+    if (!confirm(`${what} 의뢰서를 삭제할까요?\n삭제하면 되돌릴 수 없습니다.${r.serial ? `\n일련번호 ${r.serial}은(는) 비워져 [발행 설정]에서 그 번호로 정하면 다시 발행할 수 있습니다.` : ''}${r.state === 'done' ? '\n이미 ERP에 등록했다면 ERP에서도 따로 지워 주세요.' : ''}`)) return
+    setBusy(true)
+    try {
+      await api('/codereg/delete', { method: 'POST', body: { ids: [r.id] } })
+      toast.success('삭제했습니다.')
+      onRemoved()
+    } catch (e) {
+      toast.error(errText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const setState = async (state: CodeState) => {
     const ask =
       state === 'done'
@@ -743,15 +782,17 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
           ? `${partNo(r)}을(를) 다시 등록완료로 바꿀까요?`
           : `‘${r.name}’을(를) 승인할까요? 품번 뒤 5자리가 발행되고 ‘등록완료’가 됩니다.`
         : state === 'cancelled'
-          ? `‘${r.name}’ 의뢰를 반려(취소)할까요?${r.serial ? ` 발행된 일련번호 ${r.serial}은(는) 다시 쓰지 않습니다.` : ''}`
+          ? `‘${r.name}’ 의뢰를 반려(취소)할까요?${r.serial ? ` 일련번호 ${r.serial}은(는) 비워져 [발행 설정]에서 그 번호로 정하면 다시 발행할 수 있습니다.` : ''}`
           : `승인을 취소하고 ‘등록요청중’으로 되돌릴까요?${r.serial ? ` 품번 ${partNo(r)}은(는) 그대로 둡니다.` : ''}`
     if (!confirm(ask)) return
     setBusy(true)
     try {
-      const out = await api<{ requests: CodeRequest[] }>('/codereg/state', { method: 'PATCH', body: { ids: [r.id], state } })
+      const out = await api<{ requests: CodeRequest[]; dropped?: string[] }>('/codereg/state', { method: 'PATCH', body: { ids: [r.id], state } })
       onMerge(out.requests)
       const n = out.requests[0]
       toast.success(state === 'done' ? `승인했습니다 — 품번 ${partNo(n)}` : state === 'cancelled' ? '반려(취소)했습니다.' : '등록요청중으로 되돌렸습니다.')
+      if (out.dropped?.length) toast.info(`일련번호 ${r.serial}은(는) 그사이 다른 의뢰서가 받아서 비웠습니다. ${state === 'done' ? '새 번호를 발행했습니다.' : '승인할 때 새 번호가 나옵니다.'}`)
+      onReload()
     } catch (e) {
       toast.error(errText(e))
     } finally {
@@ -828,6 +869,11 @@ function DetailDialog({ r, data, onClose, onEdit, onCopyNew, onMerge }: { r: Cod
           {issuer && r.state === 'cancelled' && (
             <Button variant="ghost" icon={RotateCcw} loading={busy} onClick={() => setState('requested')}>
               반려 되돌리기
+            </Button>
+          )}
+          {data.me.canDelete && (
+            <Button variant="danger" icon={Trash2} loading={busy} onClick={remove}>
+              삭제
             </Button>
           )}
         </div>
@@ -1231,7 +1277,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
     <div className="flex flex-col gap-5">
       <MyLayoutSection data={data} onData={onData} />
       <section className="grid gap-4 rounded-xl border border-line bg-surface p-4 sm:grid-cols-2">
-        <Field label="제품 다음 일련번호(뒤 5자리 숫자)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}`}>
+        <Field label="제품 다음 일련번호(뒤 5자리 숫자)" hint={`이미 쓴 번호는 자동으로 건너뜁니다. 이 앱이 발행한 가장 큰 번호: ${maxIssued ? String(maxIssued).padStart(5, '0') : '없음'}${suggest > 1 ? ` · 권장: ${String(suggest).padStart(5, '0')}` : ''}${s.freed?.length ? ` · 반려·취소로 비워진 번호: ${s.freed.slice(0, 10).join(', ')}${s.freed.length > 10 ? ` 외 ${s.freed.length - 10}개` : ''}(그 번호로 정하면 다시 발행)` : ''}`}>
           {(id) => (
             <div className="flex gap-2">
               <NumberInput id={id} value={next} onValue={setNext} />
@@ -1243,7 +1289,7 @@ function SettingsView({ data, onData }: { data: Data; onData: (d: Data) => void 
         </Field>
         <Field
           label="상품 다음 일련번호(알파벳 1 + 숫자 4)"
-          hint={`예: O2961 → 다음은 O2962, O9999 다음은 P0000. 이 앱이 발행한 가장 뒤 상품 번호: ${s.maxGoodsIssued ?? '없음'}`}
+          hint={`예: O2961 → 다음은 O2962, O9999 다음은 P0000. 이 앱이 발행한 가장 뒤 상품 번호: ${s.maxGoodsIssued ?? '없음'}${s.freedGoods?.length ? ` · 반려·취소로 비워진 번호: ${s.freedGoods.slice(0, 10).join(', ')}` : ''}`}
         >
           {(id) => (
             <div className="flex gap-2">
