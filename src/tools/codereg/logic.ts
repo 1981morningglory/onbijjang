@@ -71,6 +71,9 @@ export interface CodeSettings {
   nextSerial?: number | null
   nextGoods?: string | null
   maxGoodsIssued?: string | null
+  /** 반려·취소로 비워진 번호(발행 담당자에게만) */
+  freed?: string[]
+  freedGoods?: string[]
   barcodePrefix?: string
   people?: Record<string, string>
   usedCount?: number
