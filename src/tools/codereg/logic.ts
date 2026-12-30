@@ -1,5 +1,6 @@
 // 코드등록 — 제품코드등록의뢰 자료 모양과 ERP 붙여넣기 글 만들기.
 // ERP 그리드는 복사할 때와 같은 모양(행 번호 자리 빈 칸 + 136칸, 드롭다운은 ‘글자 + 공백 50칸 + 코드’, 체크박스 0/1)이면 붙여넣기를 받는다.
+import { classOf, personOf } from './erpCodes'
 import { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS, type OptionKey } from '../../../server/lib/codereg.mjs'
 
 export { GOODS, GOODS_RE, goodsText, goodsValue, NO_GRADE, OPTIONS }
@@ -269,20 +270,19 @@ export function erpRow(r: CodeRequest, s: ErpSettings, layout: ErpLayout = {}): 
   v['C/T 수량'] = n(r.ct, 0, true)
   if (r.plasticG != null) v.플라스틱무게 = n(r.plasticG, 3)
   v.용도 = comboOf('usage', r.usage)
-  const cls = s.classes[r.prefix]
-  if (cls?.codes.length === 3) {
-    ;[v.품목분류1Cd, v.품목분류2Cd, v.품목분류3Cd] = cls.codes
-    ;[v.품목분류1, v.품목분류2, v.품목분류3] = cls.names
-  } else {
-    // 품목분류1은 품번 맨 앞 숫자(예: 65070 → 6). 2·3은 ERP에서 고른다.
+  // 품목분류·담당자는 ERP 조회 칸이라 글자 옆 코드 칸이 비면 ERP가 저장할 때 글자를 지운다
+  const cls = classOf(r.prefix, s.classes)
+  ;[v.품목분류1Cd, v.품목분류2Cd, v.품목분류3Cd] = cls.codes
+  ;[v.품목분류1, v.품목분류2, v.품목분류3] = cls.names
+  if (!cls.codes[0]) {
     v.품목분류1 = r.prefix.slice(0, 1)
-    warnings.push(`품번 앞자리 ${r.prefix}: 품목분류1에 ‘${v.품목분류1}’을 넣었습니다. 품목분류2·3은 ERP에서 골라 주세요.`)
-  }
+    warnings.push(`품번 앞자리 ${r.prefix}: 품목분류1 코드를 몰라 글자 ‘${v.품목분류1}’만 넣었습니다. ERP에서 품목분류를 직접 골라 주세요.`)
+  } else if (!cls.codes[1] || !cls.codes[2]) warnings.push(`품번 앞자리 ${r.prefix}: 품목분류${[2, 3].filter((k) => !cls.codes[k - 1]).join('·')}은 ERP에서 골라 주세요.`)
   for (const [nameCol, idCol, name] of [['개발담당자', '개발담당자코드', r.devManager], ['영업담당자', '영업담당자코드', r.salesManager], ['생산담당자', '생산담당자코드', r.prodManager]] as const) {
     if (!name) continue
-    v[nameCol] = name
-    const id = s.people?.[name]
-    if (id) v[idCol] = id
+    const p = personOf(name, s.people)
+    v[nameCol] = p?.name ?? name
+    if (p) v[idCol] = p.id
     else warnings.push(`${nameCol} ‘${name}’의 사번을 모릅니다(ERP에서 직접 골라 주세요).`)
   }
   if (!v['규격(바코드번호)']) warnings.push(isGoods(r) ? '상품인데 규격(바코드번호)이 비어 있습니다. 고유 바코드를 넣어 주세요.' : '규격(바코드번호)이 비어 있습니다.')
