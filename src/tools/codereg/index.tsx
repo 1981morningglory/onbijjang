@@ -958,9 +958,9 @@ function DetailDialog({
         {cell('용도', labelOf('usage', r.usage), true)}
         {cell('자산구분', labelOf('asset', r.asset), true)}
         {cell('등급', labelOf('grade', r.grade), true)}
-        {cell('생산담당자', r.prodManager)}
-        {cell('영업담당자', r.salesManager)}
         {cell('개발담당자', r.devManager)}
+        {cell('영업담당자', r.salesManager)}
+        {cell('생산담당자', r.prodManager)}
       </div>
       {cell('제품코드 내용', <span className="whitespace-pre-wrap">{r.memo}</span>)}
       <details className="mt-3 rounded-lg border border-line bg-paper/50 px-3 py-2 text-sm">
@@ -1161,9 +1161,9 @@ function FormView({ data, editing, onCancel, onSaved }: { data: Data; editing: {
         </Field>
         {(
           [
-            ['prodManager', '생산담당자'],
-            ['salesManager', '영업담당자'],
             ['devManager', '개발담당자'],
+            ['salesManager', '영업담당자'],
+            ['prodManager', '생산담당자'],
           ] as const
         ).map(([k, label]) => (
           <Field key={k} label={label} hint={f[k] && !data.settings.peopleNames.includes(f[k]) ? '목록에 없는 이름입니다(ERP에서 직접 고르게 됩니다)' : undefined}>
