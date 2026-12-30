@@ -48,6 +48,15 @@ describe('대량등록 엑셀', () => {
     expect(rows[1].error).toContain('제품명')
     expect(rows[2].input).toMatchObject({ prefix: '01234', outRate1: 65, outPrice1: 1300 })
   })
+  it('담당자는 개발·영업·생산 순서이고, 예전 순서(생산·영업·개발) 양식도 이름으로 맞게 읽는다', async () => {
+    expect(TEMPLATE_COLS.map((c) => c.label).filter((l) => l.endsWith('담당자'))).toEqual(['개발담당자', '영업담당자', '생산담당자'])
+    const sheet = await filledTemplate([{ ...good, 개발담당자: '김가나', 영업담당자: '이다라', 생산담당자: '박마바' }])
+    const want = { devManager: '김가나', salesManager: '이다라', prodManager: '박마바' }
+    expect(parseBulk(sheet).rows[0].input).toMatchObject(want)
+    const d = TEMPLATE_COLS.findIndex((c) => c.key === 'devManager')
+    const old = sheet.map((r) => r.map((v, i) => (i === d ? r[d + 2] : i === d + 2 ? r[d] : v)))
+    expect(parseBulk(old).rows[0].input).toMatchObject(want)
+  })
   it('양식이 아니면 알려 준다', () => {
     expect(parseBulk([['a', 'b'], [1, 2]]).error).toContain('머리글')
   })
