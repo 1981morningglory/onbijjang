@@ -391,6 +391,34 @@ export default async function coderegRoutes(app, ctx) {
   })
 
   // ── 설정(발행 담당자) ─────────────────────────────────
+  // ERP 조회 칸의 코드(담당자 사번·품목분류)를 더한다. 이미 있는 것은 새 값으로, 안 보낸 것은 그대로. 일련번호는 건드리지 않는다
+  app.post('/api/codereg/codes', requireCode, requireIssuer, async (req, res) => {
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v).slice(0, 2000) : [])
+    const text = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max)
+    const people = obj(req.body?.people).map(([k, v]) => [text(k, 30), String(v ?? '')]).filter(([k, v]) => k && k !== '__proto__' && /^\d{4,12}$/.test(v))
+    const classes = obj(req.body?.classes).filter(([k, c]) => /^\d{5}$/.test(k) && Array.isArray(c?.codes) && Array.isArray(c?.names))
+    if (!people.length && !classes.length) return res.status(400).json({ error: '저장할 ERP 코드가 없습니다.' })
+    await serial(async () => {
+      settings.people = { ...settings.people, ...Object.fromEntries(people) }
+      const next = { ...settings.classes }
+      for (const [k, c] of classes) {
+        const out = next[k] ? { codes: [...next[k].codes], names: [...next[k].names] } : { codes: ['', '', ''], names: ['', '', ''] }
+        for (const i of [0, 1, 2]) {
+          const code = String(c.codes[i] ?? '')
+          const name = text(c.names[i], 60)
+          if (/^\d{1,12}$/.test(code) && name) {
+            out.codes[i] = code
+            out.names[i] = name
+          }
+        }
+        if (out.codes.some(Boolean)) next[k] = out
+      }
+      settings.classes = next
+      await write(SFILE, settings)
+    })
+    res.json(view(req))
+  })
+
   app.put('/api/codereg/settings', requireCode, requireIssuer, async (req, res) => {
     const b = req.body ?? {}
     let fail = null

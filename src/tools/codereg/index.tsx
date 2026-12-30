@@ -10,6 +10,8 @@ import { Badge, Button, Callout, Checkbox, Dialog, Dropzone, EmptyState, Field, 
 import { Hi } from '../poreq/Hi'
 import { buildBulkTemplate, parseBulk, type BulkRow } from './bulk'
 import { NextNumberBoard } from './DotBoard'
+import { ErpCodeDialog } from './ErpCodeDialog'
+import { erpGaps } from './erpCodes'
 import { fillFrom } from './groupware'
 import { GroupwareTextImport } from './GroupwareImport'
 import type { FieldKey } from './groupware'
@@ -203,7 +205,7 @@ export default function CodeRegTool() {
           }}
         />
       )}
-      {view === 'list' && <ListView data={data} onOpen={setOpen} onNew={() => startNew()} onMerge={merge} />}
+      {view === 'list' && <ListView data={data} onData={setData} onOpen={setOpen} onNew={() => startNew()} onMerge={merge} />}
       {view === 'form' && editing && (
         <FormView
           key={editing.id ?? 'new'}
@@ -230,6 +232,7 @@ export default function CodeRegTool() {
         <DetailDialog
           r={data.requests.find((x) => x.id === open.id) ?? open}
           data={data}
+          onData={setData}
           onClose={() => setOpen(null)}
           onEdit={startEdit}
           onCopyNew={(r) => {
@@ -260,7 +263,7 @@ function loadPriceOptions(): PriceOptions {
     return base
   }
 }
-function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[], next?: { upcoming?: number | null; upcomingGoods?: string | null }) => void }) {
+function ListView({ data, onData, onOpen, onNew, onMerge }: { data: Data; onData: (d: Data) => void; onOpen: (r: CodeRequest) => void; onNew: () => void; onMerge: (rs: CodeRequest[], next?: { upcoming?: number | null; upcomingGoods?: string | null }) => void }) {
   const issuer = data.me.issuer
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -271,6 +274,13 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
   const [po, setPo] = useState<PriceOptions>(loadPriceOptions)
   const [done, setDone] = useState<Record<string, true>>({})
   const layout: ErpLayout = data.me.layout ?? {}
+  /** 모르는 ERP 코드가 있으면 복사 전에 채우는 창 */
+  const [gap, setGap] = useState<{ list: CodeRequest[]; go: (s: CodeSettings) => void } | null>(null)
+  const withCodes = (list: CodeRequest[], go: (s: CodeSettings) => void) => {
+    const g = erpGaps(list, data.settings)
+    if (g.people.length || g.prefixes.length) setGap({ list, go })
+    else go(data.settings)
+  }
   const setOpt = <K extends keyof PriceOptions>(k: K, v: PriceOptions[K]) =>
     setPo((p) => {
       const n = { ...p, [k]: v }
@@ -301,11 +311,14 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
       return n
     })
   const mark = (list: CodeRequest[], kind: 'code' | 'price') => setDone((d) => ({ ...d, ...Object.fromEntries(list.map((r) => [`${kind}:${r.id}`, true as const])) }))
-  const copyCode = async (list: CodeRequest[], approved: boolean, quiet = false) => {
-    if (!(await copyText(erpText(list, data.settings, layout).text))) return toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
+  const copyCode = async (list: CodeRequest[], s: CodeSettings, quiet = false) => {
+    const { text, warnings } = erpText(list, s, layout)
+    if (!(await copyText(text))) return toast.error('클립보드에 넣지 못했습니다. [텍스트 파일 받기]를 써 주세요.')
     mark(list, 'code')
-    if (quiet) toast.success(`${partNo(list[0])} 코드등록용으로 복사했습니다. ERP 코드등록 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.`)
-    else setCopied({ list, approved })
+    if (quiet) {
+      toast.success(`${partNo(list[0])} 코드등록용으로 복사했습니다. ERP 코드등록 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.`)
+      if (warnings.length) toast.warn(warnings.join(' / '))
+    } else setCopied({ list, approved: false })
   }
   const copyPrice = async (list: CodeRequest[]) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(po.start)) return toast.warn('품목단가 적용시작일을 골라 주세요.')
@@ -395,7 +408,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
             <Button size="sm" variant="primary" icon={Stamp} loading={busy} onClick={() => approve()} disabled={!selReq.length}>
               승인{selReq.length ? ` ${selReq.length}건` : ''}
             </Button>
-            <Button size="sm" icon={ClipboardCopy} onClick={() => copyCode(selDone, false)} disabled={!selDone.length}>
+            <Button size="sm" icon={ClipboardCopy} onClick={() => withCodes(selDone, (s) => copyCode(selDone, s))} disabled={!selDone.length}>
               코드등록 ERP 복사{selDone.length ? ` ${selDone.length}건` : ''}
             </Button>
             <Button size="sm" icon={ClipboardCopy} onClick={() => copyPrice(selDone)} disabled={!selDone.length}>
@@ -406,7 +419,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
               variant="ghost"
               icon={Download}
               disabled={!selDone.length}
-              onClick={() => downloadBlob(new Blob([erpText(selDone, data.settings, layout).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`)}
+              onClick={() => withCodes(selDone, (s) => downloadBlob(new Blob([erpText(selDone, s, layout).text], { type: 'text/plain;charset=utf-8' }), `ERP코드등록_${day(new Date().toISOString())}.txt`))}
             >
               텍스트 파일
             </Button>
@@ -480,7 +493,7 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
                     <td className="px-2 py-1 whitespace-nowrap">
                       {r.state === 'done' ? (
                         <span className="flex justify-center gap-1">
-                          <Button size="sm" variant={done[`code:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`code:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => copyCode([r], false, true)} title="ERP 코드등록 화면에 붙여 넣을 글 복사">
+                          <Button size="sm" variant={done[`code:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`code:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => withCodes([r], (s) => copyCode([r], s, true))} title="ERP 코드등록 화면에 붙여 넣을 글 복사">
                             코드등록
                           </Button>
                           <Button size="sm" variant={done[`price:${r.id}`] ? 'ghost' : 'secondary'} icon={done[`price:${r.id}`] ? CheckCheck : ClipboardCopy} onClick={() => copyPrice([r])} title="ERP 품목단가등록 화면에 붙여 넣을 글 복사">
@@ -523,6 +536,19 @@ function ListView({ data, onOpen, onNew, onMerge }: { data: Data; onOpen: (r: Co
           onDone={(rs) => {
             onMerge(rs)
             setBulkOpen(false)
+          }}
+        />
+      )}
+      {gap && (
+        <ErpCodeDialog<Data>
+          list={gap.list}
+          settings={data.settings}
+          layout={layout}
+          onData={onData}
+          onClose={() => setGap(null)}
+          onCopy={(s) => {
+            gap.go(s)
+            setGap(null)
           }}
         />
       )}
@@ -743,6 +769,7 @@ function UnlockDialog({ ready, onClose, onDone }: { ready: boolean; onClose: () 
 function DetailDialog({
   r,
   data,
+  onData,
   onClose,
   onEdit,
   onCopyNew,
@@ -752,6 +779,7 @@ function DetailDialog({
 }: {
   r: CodeRequest
   data: Data
+  onData: (d: Data) => void
   onClose: () => void
   onEdit: (r: CodeRequest) => void
   onCopyNew: (r: CodeRequest) => void
@@ -799,8 +827,14 @@ function DetailDialog({
       setBusy(false)
     }
   }
-  const copyOne = async () => {
-    const { text, warnings } = erpText([r], data.settings, data.me.layout ?? {})
+  const [gap, setGap] = useState(false)
+  const startCopy = () => {
+    const g = erpGaps([r], data.settings)
+    if (g.people.length || g.prefixes.length) setGap(true)
+    else void copyOne(data.settings)
+  }
+  const copyOne = async (s: CodeSettings) => {
+    const { text, warnings } = erpText([r], s, data.me.layout ?? {})
     if (await copyText(text)) {
       toast.success('ERP 붙여넣기용으로 복사했습니다. 빈 행의 ‘選’ 칸을 누르고 Ctrl+V 하세요.')
       if (warnings.length) toast.warn(warnings.join(' / '))
@@ -832,7 +866,7 @@ function DetailDialog({
           )}
           {issuer && r.state === 'done' && (
             <>
-              <Button icon={ClipboardCopy} onClick={copyOne}>
+              <Button icon={ClipboardCopy} onClick={startCopy}>
                 코드등록 ERP 복사
               </Button>
               <Button
@@ -879,6 +913,19 @@ function DetailDialog({
         </div>
       }
     >
+      {gap && (
+        <ErpCodeDialog<Data>
+          list={[r]}
+          settings={data.settings}
+          layout={data.me.layout ?? {}}
+          onData={onData}
+          onClose={() => setGap(false)}
+          onCopy={(s) => {
+            void copyOne(s)
+            setGap(false)
+          }}
+        />
+      )}
       <p className="mb-3 text-xs text-muted">
         문서번호 {r.docNo} · 의뢰 {r.createdBy?.name} {day(r.createdAt)}
         {r.updatedAt !== r.createdAt && ` · 고침 ${r.updatedBy?.name} ${day(r.updatedAt)}`}
